@@ -30,7 +30,7 @@ public partial class AboutWindow : Window
         BrandHeadingText.Text = AppInfo.AppName;
         VersionBadgeText.Text = AppInfo.Version;
         SubtitleText.Text = AppInfo.AppSubtitle;
-        AuthorFooterText.Text = $"制作：{AppInfo.AuthorLine} · GitHub: {AppInfo.GitHubRepo} · {AppInfo.GreenPledge}";
+        AuthorFooterText.Text = $"制作：{AppInfo.AuthorLine} · GitHub: {AppInfo.GitHubRepo} · 纯绿零遥测";
         DiagInfoText.Text = diagnosticText;
 
         Loaded += (_, _) => StartAmbientGlow();

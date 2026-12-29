@@ -567,7 +567,7 @@
                         <StackPanel>
                             <Grid Margin="0,0,0,10" Background="Transparent" MouseLeftButtonDown="FloatingDrawerHeader_MouseLeftButtonDown">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="☯" FontSize="14" Foreground="{DynamicResource AccentGoldBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource AccentGoldBrush}" Margin="0,1,6,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="道场与工作台设置" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <Button Content="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" HorizontalAlignment="Right" Width="26" Height="24" Padding="0"
@@ -601,7 +601,7 @@
                                                 <TextBlock Text="祭拜三清" FontSize="8.8" FontWeight="Bold" Foreground="#FEF08A"/>
                                             </Border>
                                         </StackPanel>
-                                        <TextBlock Text="赛博道观 · 玉清软件 · 上清文件 · 太清壁纸" FontSize="10.2" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+                                        <TextBlock Text="赛博道观 · 玉清软件 · 上清文件 · 太清壁纸" FontSize="10.2" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button x:Name="SettingsUpdateBtn" Content="更新" Style="{StaticResource HeaderBtnStyle}" Click="CheckUpdate_Click" Margin="0,0,5,0"/>

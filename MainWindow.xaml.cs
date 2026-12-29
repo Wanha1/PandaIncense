@@ -1178,8 +1178,8 @@ public partial class MainWindow : Window
             Grid.SetRow(SettingsDrawer, 0);
             Grid.SetRowSpan(SettingsDrawer, 7);
             UpdateMainResizeGrips();
-            Width = 456;
-            Height = Math.Min(720, wa.Height - 60);
+            Width = 482;
+            Height = Math.Min(740, wa.Height - 50);
             Left = wa.Left + (wa.Width - Width) / 2.0;
             Top = wa.Top + (wa.Height - Height) / 2.0;
             Show();
