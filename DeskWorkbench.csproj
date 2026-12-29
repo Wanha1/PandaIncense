@@ -9,15 +9,15 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>DeskWorkbench</AssemblyName>
     <RootNamespace>DeskWorkbench</RootNamespace>
-    <Version>3.6.0</Version>
-    <AssemblyVersion>3.6.0.0</AssemblyVersion>
-    <FileVersion>3.6.0.0</FileVersion>
+    <Version>3.6.1</Version>
+    <AssemblyVersion>3.6.1.0</AssemblyVersion>
+    <FileVersion>3.6.1.0</FileVersion>
     <Deterministic>true</Deterministic>
-    <PathMap>$(MSBuildProjectDirectory)=/PandaSanqing/</PathMap>
-    <AssemblyTitle>熊猫烧香 - 赛博三清 Win11 桌面整理与融合壁纸工作台</AssemblyTitle>
+    <PathMap>$(MSBuildProjectDirectory)=/PandaIncense/</PathMap>
+    <AssemblyTitle>熊猫烧香 - Win11 原生桌面整理、165Hz 隐身抽屉与融合壁纸工作台</AssemblyTitle>
     <Product>熊猫烧香</Product>
     <Title>熊猫烧香</Title>
-    <Description>熊猫烧香 - 赛博道教国潮 Win11 原生桌面整理、轻量工作台与融合壁纸中心</Description>
+    <Description>熊猫烧香 (PandaIncense) - 赛博道教国潮 Win11 原生桌面整理、165Hz 隐身抽屉与融合壁纸工作台</Description>
     <Company>绾海 · wenfeng.xyz</Company>
     <ApplicationIcon>Assets\PandaSanqing.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

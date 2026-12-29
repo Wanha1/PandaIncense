@@ -40,7 +40,7 @@ public static class UpdateService
     private static HttpClient CreateApiClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"PandaSanqing/{AppInfo.Version}");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"PandaIncense/{AppInfo.Version}");
         client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/vnd.github+json");
         client.DefaultRequestHeaders.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
         return client;
@@ -50,7 +50,7 @@ public static class UpdateService
     {
         var handler = new HttpClientHandler { AllowAutoRedirect = true };
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(3) };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"PandaSanqing/{AppInfo.Version}");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"PandaIncense/{AppInfo.Version}");
         return client;
     }
 
@@ -211,8 +211,8 @@ public static class UpdateService
             }
 
             string preferredAsset = IsCurrentBuildStandalone()
-                ? "PandaSanqing-win-x64-standalone.exe"
-                : "熊猫烧香.exe";
+                ? "PandaIncense-win-x64-standalone.exe"
+                : "PandaIncense-win-x64.exe";
             string baseDl = $"https://github.com/{AppInfo.GitHubRepo}/releases/download/{Uri.EscapeDataString(tag)}";
             string dlUrl = $"{baseDl}/{Uri.EscapeDataString(preferredAsset)}";
             string checksumsUrl = $"{baseDl}/SHA256SUMS.txt";
@@ -269,14 +269,24 @@ public static class UpdateService
         (string Name, string Url) best = default;
         if (preferStandalone)
         {
-            best = candidates.FirstOrDefault(c => c.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && c.Name.Contains("standalone", StringComparison.OrdinalIgnoreCase));
+            best = candidates.FirstOrDefault(c => c.Name.Equals("PandaIncense-win-x64-standalone.exe", StringComparison.OrdinalIgnoreCase));
+            if (string.IsNullOrEmpty(best.Url))
+            {
+                best = candidates.FirstOrDefault(c => c.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && c.Name.Contains("standalone", StringComparison.OrdinalIgnoreCase));
+            }
         }
         else
         {
-            best = candidates.FirstOrDefault(c => c.Name.Equals("熊猫烧香.exe", StringComparison.OrdinalIgnoreCase));
+            best = candidates.FirstOrDefault(c => c.Name.Equals("PandaIncense-win-x64.exe", StringComparison.OrdinalIgnoreCase));
             if (string.IsNullOrEmpty(best.Url))
             {
-                best = candidates.FirstOrDefault(c => c.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !c.Name.Contains("standalone", StringComparison.OrdinalIgnoreCase));
+                best = candidates.FirstOrDefault(c => c.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                    && !c.Name.Contains("standalone", StringComparison.OrdinalIgnoreCase)
+                    && !c.Name.Equals("default.exe", StringComparison.OrdinalIgnoreCase));
+            }
+            if (string.IsNullOrEmpty(best.Url))
+            {
+                best = candidates.FirstOrDefault(c => c.Name.Equals("熊猫烧香.exe", StringComparison.OrdinalIgnoreCase));
             }
         }
 
@@ -394,7 +404,7 @@ public static class UpdateService
             }
             else if (update.SourceKind == "RemoteFeed" && !string.IsNullOrWhiteSpace(update.DownloadOrSourcePath))
             {
-                tempRootToClean = Path.Combine(Path.GetTempPath(), $"PandaSanqing_Update_{DateTime.Now:yyyyMMddHHmmss}");
+                tempRootToClean = Path.Combine(Path.GetTempPath(), $"PandaIncense_Update_{DateTime.Now:yyyyMMddHHmmss}");
                 Directory.CreateDirectory(tempRootToClean);
 
                 string assetName = update.AssetFileName ?? TryExtractFileName(update.DownloadOrSourcePath) ?? "update.bin";
@@ -469,7 +479,8 @@ public static class UpdateService
                     ZipFile.ExtractToDirectory(downloadPath, stageDir, overwriteFiles: true);
                     var foundExe = Directory.EnumerateFiles(stageDir, "*.exe", SearchOption.AllDirectories)
                         .FirstOrDefault(f => f.EndsWith("DeskWorkbench.exe", StringComparison.OrdinalIgnoreCase)
-                                          || f.EndsWith("熊猫烧香.exe", StringComparison.OrdinalIgnoreCase));
+                                          || f.EndsWith("熊猫烧香.exe", StringComparison.OrdinalIgnoreCase)
+                                          || Path.GetFileName(f).StartsWith("PandaIncense", StringComparison.OrdinalIgnoreCase));
                     if (foundExe == null)
                     {
                         return (false, "更新包中未找到可执行程序");
@@ -491,7 +502,7 @@ public static class UpdateService
             }
 
             onProgress?.Invoke("校验通过，正在重启并应用更新...");
-            string psPath = Path.Combine(Path.GetTempPath(), $"pandasanqing_hotupdate_{Environment.ProcessId}.ps1");
+            string psPath = Path.Combine(Path.GetTempPath(), $"pandaincense_hotupdate_{Environment.ProcessId}.ps1");
             string copyCmd = singleExeSource != null
                 ? $"  Copy-Item -Path '{EscapePs(singleExeSource)}' -Destination $exe -Force -ErrorAction Stop\r\n"
                 : $"  Copy-Item -Path (Join-Path '{EscapePs(stageDir!)}' '*') -Destination $dst -Recurse -Force -ErrorAction Stop\r\n";

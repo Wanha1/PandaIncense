@@ -9,7 +9,7 @@ $distDir = Join-Path $root "dist"
 $appDir = Join-Path $root "app"
 $stageDir = Join-Path $root "obj\publish_singlefile"
 
-Write-Host "=== 熊猫烧香 (PandaSanqing) 单文件打包脚本 ===" -ForegroundColor Cyan
+Write-Host "=== 熊猫烧香 (PandaIncense) 单文件打包脚本 ===" -ForegroundColor Cyan
 
 # 1. Gracefully exit any running instance before updating app\ or dist\
 $running = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -in @("DeskWorkbench", "熊猫烧香") }
@@ -105,7 +105,7 @@ $readmeContent = @"
     如果你或朋友依然不想装任何运行库，也可让作者运行 publish.ps1 -SelfContained 生成自带运行库的独立单文件版。
 
 三、如何在线更新？
-  本软件已开源至 GitHub（https://github.com/Wanha1/PandaSanqing/releases）：
+  本软件已开源至 GitHub（https://github.com/Wanha1/PandaIncense/releases）：
   - 启动后每日静默检测一次新版本，有更新仅在右下角轻气泡提醒（不自动安装）；
   - 右键右下角熊猫图标 -> 「检查更新」或打开「三清殿」，点击「立即更新」即可自动下载、校验 SHA-256 并热更新重启。
 
