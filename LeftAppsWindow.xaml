@@ -1,0 +1,120 @@
+<Window x:Class="DeskWorkbench.LeftAppsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="玉清软件区 · 熊猫烧香"
+        Icon="Assets/PandaSanqing.ico"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="{x:Null}"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        FontFamily="{StaticResource AppFont}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        Loaded="Window_Loaded">
+
+    <Window.Resources>
+        <Style x:Key="AppTileStyle" TargetType="ListBoxItem">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="2,1,4,2"/>
+            <Setter Property="Width" Value="82"/>
+            <Setter Property="Height" Value="82"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="AllowDrop" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="tileBd"
+                                Background="#01000000"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="4,4,4,2"
+                                Cursor="Hand">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="tileBd" Property="Background" Value="#46FFFFFF"/>
+                                <Setter TargetName="tileBd" Property="BorderBrush" Value="#80FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="tileBd" Property="Background" Value="#5C0E7490"/>
+                                <Setter TargetName="tileBd" Property="BorderBrush" Value="#CCF5C451"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <DataTemplate x:Key="AppTileTemplate">
+            <StackPanel ToolTip="{Binding TooltipText}" VerticalAlignment="Top" HorizontalAlignment="Center" Width="76">
+                <Image Source="{Binding Icon}" Width="38" Height="38"
+                       HorizontalAlignment="Center" Margin="0,1,0,3"
+                       RenderOptions.BitmapScalingMode="Linear"/>
+                <!-- Crisp anti-washout desktop label: subtle translucent dark scrim + dual-layer shadow (zero GPU DropShadowEffect bloat) -->
+                <Border Background="#54080E1A" CornerRadius="5" Padding="3,1,3,1.5" HorizontalAlignment="Center" MaxWidth="76">
+                    <Grid HorizontalAlignment="Center">
+                        <TextBlock Text="{Binding DisplayName}"
+                                   FontSize="11"
+                                   Foreground="#EE000000"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxHeight="29"
+                                   LineHeight="14.5"
+                                   LineStackingStrategy="BlockLineHeight"
+                                   Margin="0,1,0,0"
+                                   IsHitTestVisible="False"/>
+                        <TextBlock Text="{Binding DisplayName}"
+                                   FontSize="11"
+                                   Foreground="#B8000000"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxHeight="29"
+                                   LineHeight="14.5"
+                                   LineStackingStrategy="BlockLineHeight"
+                                   Margin="1,1.5,0,0"
+                                   IsHitTestVisible="False"/>
+                        <TextBlock Text="{Binding DisplayName}"
+                                   FontSize="11"
+                                   Foreground="#FFFFFF"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxHeight="29"
+                                   LineHeight="14.5"
+                                   LineStackingStrategy="BlockLineHeight"/>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+    </Window.Resources>
+
+    <!-- Background={x:Null} ensures empty wallpaper space is 100% click-through to Windows Desktop -->
+    <ListBox x:Name="AppsListBox"
+             Background="{x:Null}"
+             BorderThickness="0"
+             Padding="0"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+             ScrollViewer.VerticalScrollBarVisibility="Disabled"
+             ItemContainerStyle="{StaticResource AppTileStyle}"
+             ItemTemplate="{StaticResource AppTileTemplate}"
+             MouseDoubleClick="AppsListBox_MouseDoubleClick"
+             KeyDown="AppsListBox_KeyDown"
+             ContextMenuOpening="AppsListBox_ContextMenuOpening"
+             PreviewMouseLeftButtonDown="AppsListBox_PreviewMouseLeftButtonDown"
+             PreviewMouseMove="AppsListBox_PreviewMouseMove"
+             PreviewDragOver="AppsListBox_PreviewDragOver"
+             Drop="AppsListBox_Drop">
+        <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+                <WrapPanel Orientation="Vertical" ItemWidth="88" ItemHeight="85" Background="{x:Null}"/>
+            </ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+    </ListBox>
+</Window>

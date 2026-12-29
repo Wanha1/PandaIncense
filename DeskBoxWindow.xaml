@@ -1,0 +1,349 @@
+<Window x:Class="DeskWorkbench.DeskBoxWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="熊猫烧香 · 桌面抽屉"
+        Icon="Assets/PandaSanqing.ico"
+        Width="420" Height="640"
+        MinWidth="260" MinHeight="20"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        AllowDrop="True"
+        FontFamily="{StaticResource AppFont}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        KeyDown="Window_KeyDown"
+        Loaded="Window_Loaded"
+        SizeChanged="Window_SizeChanged"
+        MouseEnter="Window_MouseEnter"
+        MouseLeave="Window_MouseLeave">
+
+    <Window.Resources>
+        <Style x:Key="InvisibleResizeThumbStyle" TargetType="Thumb">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Border Background="Transparent"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="BoxBtnStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="5,2"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource SubtleHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="BoxChipStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource SubtleBgBrush}"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="Padding" Value="7,2.5"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource SubtleHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="BoxFileItemStyle" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,0,0,1.5"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="rowBd"
+                                Background="Transparent"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="8,5.5">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="rowBd" Property="Background" Value="{DynamicResource SurfaceHoverBrush}"/>
+                                <Setter TargetName="rowBd" Property="BorderBrush" Value="{DynamicResource RowBorderBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="rowBd" Property="Background" Value="{DynamicResource SurfaceSelectedBrush}"/>
+                                <Setter TargetName="rowBd" Property="BorderBrush" Value="{DynamicResource AccentGoldBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <DataTemplate x:Key="BoxFileRowTemplate">
+            <Grid ToolTip="{Binding TooltipText}" Background="Transparent">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="26"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="22"/>
+                </Grid.ColumnDefinitions>
+
+                <Image Grid.Column="0" Source="{Binding Icon}" Width="22" Height="22"
+                       VerticalAlignment="Center" RenderOptions.BitmapScalingMode="Linear"/>
+
+                <StackPanel Grid.Column="1" Margin="6,0,4,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" FontSize="{DynamicResource ListFontSize}" FontWeight="Medium"
+                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
+                        <Border Background="{Binding SourceBadgeBg}" CornerRadius="4" Padding="4,1" Margin="0,0,4,0">
+                            <TextBlock Text="{Binding SourceTag}" FontSize="9.5" FontWeight="SemiBold" Foreground="{Binding SourceBadgeFg}"/>
+                        </Border>
+                        <Border Visibility="{Binding StatusBadgeVisibility}" Background="{Binding StatusBadgeBg}" CornerRadius="4" Padding="4,1" Margin="0,0,4,0">
+                            <TextBlock Text="{Binding StatusText}" FontSize="9.5" FontWeight="SemiBold" Foreground="{Binding StatusBadgeFg}"/>
+                        </Border>
+                        <TextBlock Text="{Binding PrimaryTimeLabel}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <TextBlock Text="{Binding SecondaryMetaLabel}" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <Button x:Name="PinBtn" Grid.Column="2" Click="PinButton_Click" Tag="{Binding}" ToolTip="星标置顶 / 取消置顶"
+                        Background="Transparent" BorderThickness="0" Cursor="Hand"
+                        VerticalAlignment="Center" HorizontalAlignment="Center" Padding="2"
+                        Opacity="0.88">
+                    <TextBlock Text="{Binding PinGlyph}" Foreground="{Binding PinColor}" FontSize="13"/>
+                </Button>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsPinned}" Value="False">
+                    <Setter TargetName="PinBtn" Property="Opacity" Value="0"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=IsMouseOver}" Value="True">
+                    <Setter TargetName="PinBtn" Property="Opacity" Value="0.85"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Border x:Name="RootGlass" Background="{DynamicResource GlassTintBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="10">
+        <Grid>
+            <!-- Subtle 1.5px Cyber-Jade to Gilded-Gold top specular highlight -->
+            <Border Height="1.5" VerticalAlignment="Top" Margin="10,0" CornerRadius="1" IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#0022D3EE" Offset="0"/>
+                        <GradientStop Color="#CC22D3EE" Offset="0.28"/>
+                        <GradientStop Color="#DDF5C451" Offset="0.72"/>
+                        <GradientStop Color="#00F5C451" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+            <!-- Main Box Layout -->
+            <Grid x:Name="BoxContentRoot">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="36"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Row 0: Sleek Draggable Title Bar (Always visible when rolled up or expanded) -->
+                <Grid x:Name="HeaderBar" Grid.Row="0" Background="Transparent" Margin="10,0,6,0"
+                      MouseLeftButtonDown="Header_MouseLeftButtonDown"
+                      MouseMove="Header_MouseMove"
+                      MouseLeftButtonUp="Header_MouseLeftButtonUp">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border x:Name="AccentDot" Width="7" Height="7" CornerRadius="3.5" Background="#22D3EE" Margin="0,0,6,0"/>
+                        <Border x:Name="DaoTagBorder" Background="{DynamicResource AccentSoftBrush}" BorderBrush="#44F5C451" BorderThickness="0.8" CornerRadius="4" Padding="4.5,0.5" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="DaoTagText" Text="玉清" FontSize="9.2" FontWeight="Bold" Foreground="{DynamicResource AccentGoldBrush}"/>
+                        </Border>
+                        <TextBlock x:Name="BoxTitleText" Text="最近打开" FontSize="12.5" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="150"/>
+                        <Border Background="{DynamicResource SubtleBgBrush}" CornerRadius="8" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="CountBadgeText" Text="0" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </Border>
+                        <TextBlock x:Name="LockGlyphText" Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="{DynamicResource AccentGoldBrush}" Margin="5,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="已锁定全部抽屉位置"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
+                        <Button x:Name="AutoRollBtn" Content="自动卷" ToolTip="切换：离开自动卷帘折叠 / 固定常开"
+                                Style="{StaticResource BoxBtnStyle}" Click="AutoRollBtn_Click" Margin="0,0,3,0"/>
+                        <Button x:Name="RollToggleBtn" Content="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
+                                ToolTip="手动卷帘折叠 / 展开（也可双击标题栏）" Width="24" Height="24"
+                                Style="{StaticResource BoxBtnStyle}" Click="RollToggleBtn_Click" Margin="0,0,3,0"/>
+                        <Button x:Name="MenuBtn" Content="&#xE712;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5"
+                                ToolTip="格子菜单（贴边隐藏 / 新建文件夹格子 / 壁纸 / 设置）" Width="24" Height="24"
+                                Style="{StaticResource BoxBtnStyle}" Click="MenuBtn_Click"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Subtle divider between header and body when expanded -->
+                <Border x:Name="HeaderDivider" Grid.Row="0" Height="1" VerticalAlignment="Bottom" Margin="10,0"
+                        Background="{DynamicResource RowBorderBrush}" IsHitTestVisible="False"/>
+
+                <!-- Row 1: Expandable Body -->
+                <Grid x:Name="BodyPanel" Grid.Row="1" Margin="10,6,10,11">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Search Box -->
+                    <Border Grid.Row="0" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="8,4" Margin="0,0,0,6">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBox x:Name="SearchBox" Grid.Column="1" BorderThickness="0" Background="Transparent"
+                                     FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
+                                     VerticalAlignment="Center" TextChanged="SearchBox_TextChanged"/>
+                            <TextBlock x:Name="SearchPlaceholder" Grid.Column="1" Text="搜索此格子（Ctrl+F · 空格预览）"
+                                       FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                            <Button x:Name="ClearSearchBtn" Grid.Column="2" Content="✕" Visibility="Collapsed"
+                                    Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10.5" Cursor="Hand"
+                                    Click="ClearSearch_Click" Padding="3,0"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Sub-Filter Chips + Contextual Action -->
+                    <Grid Grid.Row="1" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <WrapPanel x:Name="FilterChipsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                        <Button x:Name="ActionChipBtn" Grid.Column="1" Content="" Visibility="Collapsed"
+                                Style="{StaticResource BoxBtnStyle}" Background="{DynamicResource SubtleBgBrush}"
+                                Click="ActionChipBtn_Click" Padding="7,2.5" FontSize="10.5"/>
+                    </Grid>
+
+                    <!-- File List -->
+                    <ListBox Grid.Row="2" x:Name="FileListBox"
+                             SelectionMode="Extended"
+                             AllowDrop="True"
+                             PreviewDragOver="FileListBox_PreviewDragOver"
+                             Drop="FileListBox_Drop"
+                             Background="Transparent" BorderThickness="0" Padding="0,0,0,4"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             VirtualizingPanel.ScrollUnit="Pixel"
+                             VirtualizingPanel.CacheLength="0.5,0.5"
+                             VirtualizingPanel.CacheLengthUnit="Page"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ItemContainerStyle="{StaticResource BoxFileItemStyle}"
+                             ItemTemplate="{StaticResource BoxFileRowTemplate}"
+                             MouseDoubleClick="FileList_MouseDoubleClick"
+                             PreviewMouseLeftButtonDown="FileList_PreviewMouseLeftButtonDown"
+                             PreviewMouseLeftButtonUp="FileList_PreviewMouseLeftButtonUp"
+                             PreviewMouseMove="FileList_PreviewMouseMove"
+                             ContextMenuOpening="FileList_ContextMenuOpening"/>
+
+                    <!-- Footer Hint -->
+                    <Border Grid.Row="3" BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="0,1,0,0" Margin="0,5,0,0" Padding="3,7,3,1">
+                        <TextBlock x:Name="FooterHint" Text="☯ 熊猫烧香 · 敬奉三清 · 多选批拖发企微 · 双击标题栏卷起"
+                                   FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                    </Border>
+                </Grid>
+            </Grid>
+
+            <!-- Sleek Edge-Dock Strip (when EdgeDockMode is Top or Right and currently docked hidden) -->
+            <Border x:Name="EdgeDockStrip" Visibility="Collapsed" Cursor="Hand" CornerRadius="7"
+                    Background="#482563EB" MouseLeftButtonDown="EdgeDockStrip_MouseDown">
+                <Grid>
+                    <!-- Top-docked capsule: accent pill + box title + item count -->
+                    <StackPanel x:Name="EdgeTopLabelPanel" Orientation="Horizontal"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,0">
+                        <Border x:Name="EdgeStripAccentBar" Width="16" Height="3.5" CornerRadius="1.8"
+                                Background="#FF60A5FA" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                        <TextBlock x:Name="EdgeStripTitleText" Text="最近打开" FontSize="10.5" FontWeight="SemiBold"
+                                   Foreground="#F8FFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="220"/>
+                        <TextBlock x:Name="EdgeStripCountText" Text="0" FontSize="9.5" FontWeight="SemiBold"
+                                   Foreground="#D8FFFFFF" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    </StackPanel>
+                    <!-- Right-docked vertical accent handle -->
+                    <Border x:Name="EdgeStripHandle" Visibility="Collapsed" Width="3.5" Height="68" CornerRadius="1.8"
+                            Background="#EEFFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Grid>
+            </Border>
+
+            <!-- 2.5px Cyber-Jade ↔ Gilded-Gold edge hint glow bars (visible when edge-docked & ShowEdgeHintGlow=true) -->
+            <Border x:Name="BottomEdgeHintBar" Visibility="Collapsed" Height="2.5" VerticalAlignment="Bottom"
+                    Margin="22,0,22,0.5" CornerRadius="1.5" Cursor="Hand"
+                    MouseLeftButtonDown="EdgeDockStrip_MouseDown">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#EE22D3EE" Offset="0"/>
+                        <GradientStop Color="#FFF5C451" Offset="0.5"/>
+                        <GradientStop Color="#EE22D3EE" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+            <Border x:Name="LeftEdgeHintBar" Visibility="Collapsed" Width="2.5" HorizontalAlignment="Left"
+                    Margin="0.5,22,0,22" CornerRadius="1.5" Cursor="Hand"
+                    MouseLeftButtonDown="EdgeDockStrip_MouseDown">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#EE22D3EE" Offset="0"/>
+                        <GradientStop Color="#FFF5C451" Offset="0.5"/>
+                        <GradientStop Color="#EE22D3EE" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- Custom frameless edge resize grips -->
+            <Grid x:Name="ResizeGripsLayer">
+                <Thumb Width="6" HorizontalAlignment="Left" Margin="0,36,0,10" Cursor="SizeWE" Tag="L"
+                       Style="{StaticResource InvisibleResizeThumbStyle}" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                <Thumb Width="6" HorizontalAlignment="Right" Margin="0,36,0,10" Cursor="SizeWE" Tag="R"
+                       Style="{StaticResource InvisibleResizeThumbStyle}" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                <Thumb Height="6" VerticalAlignment="Bottom" Margin="10,0,10,0" Cursor="SizeNS" Tag="B"
+                       Style="{StaticResource InvisibleResizeThumbStyle}" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                <Thumb Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Bottom" Cursor="SizeNESW" Tag="BL"
+                       Style="{StaticResource InvisibleResizeThumbStyle}" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                <Thumb Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="SizeNWSE" Tag="BR"
+                       Style="{StaticResource InvisibleResizeThumbStyle}" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

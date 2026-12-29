@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>DeskWorkbench</AssemblyName>
+    <RootNamespace>DeskWorkbench</RootNamespace>
+    <Version>3.6.0</Version>
+    <AssemblyVersion>3.6.0.0</AssemblyVersion>
+    <FileVersion>3.6.0.0</FileVersion>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=/PandaSanqing/</PathMap>
+    <AssemblyTitle>熊猫烧香 - 赛博三清 Win11 桌面整理与融合壁纸工作台</AssemblyTitle>
+    <Product>熊猫烧香</Product>
+    <Title>熊猫烧香</Title>
+    <Description>熊猫烧香 - 赛博道教国潮 Win11 原生桌面整理、轻量工作台与融合壁纸中心</Description>
+    <Company>绾海 · wenfeng.xyz</Company>
+    <ApplicationIcon>Assets\PandaSanqing.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredCompilation>true</TieredCompilation>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\PandaSanqing.ico" />
+    <Resource Include="Assets\PandaSanqing_256.png" />
+    <Resource Include="Assets\SanqingAltarBanner.jpg" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,768 @@
+<Window x:Class="DeskWorkbench.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="熊猫烧香"
+        Icon="Assets/PandaSanqing.ico"
+        Width="436" Height="820"
+        MinWidth="340" MinHeight="420"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        AllowDrop="True"
+        FontFamily="{StaticResource AppFont}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        KeyDown="Window_KeyDown"
+        Loaded="Window_Loaded"
+        Closing="Window_Closing"
+        SizeChanged="Window_SizeChanged"
+        LocationChanged="Window_LocationChanged"
+        MouseEnter="Window_MouseEnter"
+        MouseLeave="Window_MouseLeave">
+
+    <Window.Resources>
+        <Style x:Key="MainResizeThumbStyle" TargetType="Thumb">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Border Background="Transparent"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- Header pill button -->
+        <Style x:Key="HeaderBtnStyle" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource SubtleBgBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="7,4"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource SubtleHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Main Tab Button -->
+        <Style x:Key="TabBtnStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource SubtleBgBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource TabActiveBgBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Sub Filter Chip -->
+        <Style x:Key="ChipStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource SubtleBgBrush}"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="Margin" Value="0,0,5,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource SubtleHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- File ListBoxItem -->
+        <Style x:Key="FileItemStyle" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="rowBd"
+                                Background="{DynamicResource SurfaceBrush}"
+                                BorderBrush="{DynamicResource RowBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="9"
+                                Padding="8,6">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="rowBd" Property="Background" Value="{DynamicResource SurfaceHoverBrush}"/>
+                                <Setter TargetName="rowBd" Property="BorderBrush" Value="{DynamicResource AccentGoldBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="rowBd" Property="Background" Value="{DynamicResource SurfaceSelectedBrush}"/>
+                                <Setter TargetName="rowBd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- File Row Template -->
+        <DataTemplate x:Key="FileRowTemplate">
+            <Grid ToolTip="{Binding TooltipText}" Background="Transparent">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="30"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="26"/>
+                </Grid.ColumnDefinitions>
+
+                <Image Grid.Column="0" Source="{Binding Icon}" Width="24" Height="24"
+                       VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+
+                <StackPanel Grid.Column="1" Margin="6,0,4,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" FontSize="{DynamicResource ListFontSize}" FontWeight="Medium"
+                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0" VerticalAlignment="Center">
+                        <Border Background="{Binding SourceBadgeBg}" CornerRadius="4" Padding="5,1" Margin="0,0,5,0">
+                            <TextBlock Text="{Binding SourceTag}" FontSize="10" FontWeight="SemiBold" Foreground="{Binding SourceBadgeFg}"/>
+                        </Border>
+                        <Border Visibility="{Binding StatusBadgeVisibility}" Background="{Binding StatusBadgeBg}" CornerRadius="4" Padding="5,1" Margin="0,0,5,0">
+                            <TextBlock Text="{Binding StatusText}" FontSize="10" FontWeight="SemiBold" Foreground="{Binding StatusBadgeFg}"/>
+                        </Border>
+                        <TextBlock Text="{Binding PrimaryTimeLabel}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock Text="{Binding SecondaryMetaLabel}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <Button Grid.Column="2" Click="PinButton_Click" Tag="{Binding}" ToolTip="星标置顶 / 取消置顶"
+                        Background="Transparent" BorderThickness="0" Cursor="Hand"
+                        VerticalAlignment="Center" HorizontalAlignment="Center" Padding="2">
+                    <TextBlock Text="{Binding PinGlyph}" Foreground="{Binding PinColor}" FontSize="14.5"/>
+                </Button>
+            </Grid>
+        </DataTemplate>
+
+        <!-- Wallpaper Card Item -->
+        <Style x:Key="WallpaperItemStyle" TargetType="ListBoxItem">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="wpBd" Background="{DynamicResource SurfaceBrush}" BorderBrush="{Binding CurrentBorderBrush}"
+                                BorderThickness="1.5" CornerRadius="10" Padding="7" Cursor="Hand">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="wpBd" Property="Background" Value="{DynamicResource SurfaceHoverBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <DataTemplate x:Key="WallpaperCardTemplate">
+            <Grid ToolTip="{Binding TooltipText}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="116"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border CornerRadius="6" ClipToBounds="True" Height="68" Background="#22000000">
+                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Border>
+                <StackPanel Grid.Column="1" Margin="9,1,2,1" VerticalAlignment="Center">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Grid.Column="1" Text="★" FontSize="12" Foreground="#F5C451" Margin="5,0,0,0"
+                                   Visibility="{Binding FavoriteBadgeVisibility}" ToolTip="已收藏壁纸"/>
+                    </Grid>
+                    <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,4"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Background="{Binding SourceBadgeBg}" CornerRadius="4" Padding="5,1" Margin="0,0,5,0">
+                            <TextBlock Text="{Binding SourceTag}" FontSize="10" FontWeight="SemiBold" Foreground="{Binding SourceBadgeFg}"/>
+                        </Border>
+                        <TextBlock Text="{Binding DateLabel}" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock Text="{Binding CurrentBadgeText}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="InsiderPackCardTemplate">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="2,1,8,1" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Background="{Binding BadgeBg}" CornerRadius="4" Padding="5,1" Margin="0,0,6,0">
+                            <TextBlock Text="{Binding BadgeLabel}" FontSize="9.5" FontWeight="SemiBold" Foreground="{Binding BadgeFg}"/>
+                        </Border>
+                        <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="220"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding StatusText}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+                </StackPanel>
+                <Button Grid.Column="1" Content="{Binding ActionButtonText}" IsEnabled="{Binding IsActionEnabled}"
+                        Tag="{Binding}" Click="DownloadCatalogPack_Click"
+                        Style="{StaticResource HeaderBtnStyle}" Padding="10,5" FontSize="11" VerticalAlignment="Center"/>
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
+
+    <!-- Full-bleed frosted glass container (Cyber Taoism × Guochao) -->
+    <Border x:Name="RootGlass" Background="{DynamicResource GlassTintBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="10">
+        <Grid>
+            <!-- Top 1.5px Cyber-Jade to Gilded-Gold specular highlight -->
+            <Border Height="1.5" VerticalAlignment="Top" Margin="10,0" CornerRadius="1" IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#0022D3EE" Offset="0"/>
+                        <GradientStop Color="#CC22D3EE" Offset="0.28"/>
+                        <GradientStop Color="#DDF5C451" Offset="0.72"/>
+                        <GradientStop Color="#00F5C451" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- 1. Expanded Workbench View -->
+            <Grid x:Name="ExpandedView" Margin="12,11,12,9">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Row 0: Draggable Title Bar -->
+                <Grid x:Name="LegacyHeaderBar" Grid.Row="0" Margin="0,0,0,9" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Image Source="pack://application:,,,/Assets/PandaSanqing_256.png" Width="20" Height="20"
+                               Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center"/>
+                        <Border x:Name="ModeDot" Width="6" Height="6" CornerRadius="3" Background="#F5C451" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="熊猫烧香" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                        <Border Background="#CCBE123C" BorderBrush="#88F5C451" BorderThickness="0.8" CornerRadius="4" Padding="4,0.5" Margin="5,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="三清" FontSize="9" FontWeight="Bold" Foreground="#FEF08A"/>
+                        </Border>
+                        <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="5" Padding="5,1.5" Margin="5,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="HotkeyBadge" Text="Alt + ~" FontSize="9.5" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold"/>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button Content="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" ToolTip="关于 熊猫烧香 &amp; 检查更新" Width="26" Padding="0,4"
+                                Style="{StaticResource HeaderBtnStyle}" Click="About_Click" Margin="0,0,3,0"/>
+                        <Button x:Name="WallpaperBtn" Content="&#xEB9F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" ToolTip="融合壁纸中心（Bing 每日 + Win 官方内测）" Width="26" Padding="0,4"
+                                Style="{StaticResource HeaderBtnStyle}" Click="WallpaperDrawer_Toggle" Margin="0,0,3,0"/>
+                        <Button x:Name="SettingsBtn" Content="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" ToolTip="工作台设置（布局模式 / 透明度 / 壁纸开关）" Width="26" Padding="0,4"
+                                Style="{StaticResource HeaderBtnStyle}" Click="SettingsDrawer_Toggle" Margin="0,0,3,0"/>
+                        <Button x:Name="SnapBtn" Content="&#xE8A7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" ToolTip="靠右贴边并铺满高度" Width="24" Padding="0,4"
+                                Style="{StaticResource HeaderBtnStyle}" Click="SnapRight_Click" Margin="0,0,3,0"/>
+                        <Button x:Name="ThemeBtn" Content="&#xE708;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" ToolTip="切换浅色 / 深色毛玻璃" Width="24" Padding="0,4"
+                                Style="{StaticResource HeaderBtnStyle}" Click="ThemeToggle_Click" Margin="0,0,3,0"/>
+                        <Button x:Name="PeekToggleBtn" Content="置顶" ToolTip="在「贴壁纸」与「悬浮置顶」模式间切换" Padding="6,4"
+                                Style="{StaticResource HeaderBtnStyle}" Click="PeekToggle_Click" Margin="0,0,3,0"/>
+                        <Button Content="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" ToolTip="立即刷新" Width="24" Padding="0,4"
+                                Style="{StaticResource HeaderBtnStyle}" Click="Refresh_Click" Margin="0,0,3,0"/>
+                        <Button Content="收起" ToolTip="折叠成右上角毛玻璃胶囊" Padding="6,4"
+                                Style="{StaticResource HeaderBtnStyle}" Click="Collapse_Click"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Row 1: Search Box -->
+                <Border x:Name="LegacySearchBox" Grid.Row="1" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="9,5" Margin="0,0,0,8">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBox x:Name="SearchBox" Grid.Column="1" BorderThickness="0" Background="Transparent"
+                                 FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
+                                 VerticalAlignment="Center" TextChanged="SearchBox_TextChanged"/>
+                        <TextBlock x:Name="SearchPlaceholder" Grid.Column="1" Text="搜索文件名、来源（Ctrl+F · 空格预览 · 支持多选拖）"
+                                   FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        <Button x:Name="ClearSearchBtn" Grid.Column="2" Content="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Visibility="Collapsed"
+                                Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10" Cursor="Hand"
+                                Click="ClearSearch_Click" Padding="4,0"/>
+                    </Grid>
+                </Border>
+
+                <!-- Row 2: Main 3 Tabs -->
+                <Border x:Name="LegacyTabBar" Grid.Row="2" Background="{DynamicResource SubtleBgBrush}" CornerRadius="10" Padding="3" Margin="0,0,0,7">
+                    <UniformGrid Columns="3">
+                        <RadioButton x:Name="TabRecent" Content="最近打开" Style="{StaticResource TabBtnStyle}" IsChecked="True" Checked="Tab_Checked"/>
+                        <RadioButton x:Name="TabDesktop" Content="桌面文件" Style="{StaticResource TabBtnStyle}" Checked="Tab_Checked"/>
+                        <RadioButton x:Name="TabDownloads" Content="下载 / 企微" Style="{StaticResource TabBtnStyle}" Checked="Tab_Checked"/>
+                    </UniformGrid>
+                </Border>
+
+                <!-- Row 3: Contextual Sub-Filter Chips + Quick Archive Action -->
+                <Grid x:Name="LegacyFilterBar" Grid.Row="3" Margin="0,0,0,7">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel x:Name="FilterChipsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    <Button x:Name="ArchiveOldBtn" Grid.Column="1" Content="归档旧文件" Visibility="Collapsed"
+                            ToolTip="将桌面上陈年文件按类型收入 Desktop\00_历史归档（不动活跃文件与软件图标）"
+                            Style="{StaticResource HeaderBtnStyle}" Click="ArchiveOldFiles_Click" Padding="8,3" FontSize="11"/>
+                </Grid>
+
+                <!-- Row 4: Pinned Working Set Strip (Accepts Drag-Drop to Pin) -->
+                <Border Grid.Row="4" x:Name="PinnedPanel" Visibility="Collapsed"
+                        AllowDrop="True" PreviewDragOver="PinnedPanel_PreviewDragOver" Drop="PinnedPanel_Drop"
+                        Background="{DynamicResource PinnedBgBrush}" BorderBrush="{DynamicResource PinnedBorderBrush}"
+                        BorderThickness="1" CornerRadius="10" Padding="7,6" Margin="0,0,0,8">
+                    <StackPanel>
+                        <Grid Margin="2,0,2,4">
+                            <TextBlock Text="★ 置顶工作区（正在对照/处理）" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource PinnedFgBrush}"/>
+                            <TextBlock x:Name="PinnedCountText" HorizontalAlignment="Right" FontSize="10.5" Foreground="{DynamicResource PinnedFgBrush}"/>
+                        </Grid>
+                        <ListBox x:Name="PinnedListBox"
+                                 SelectionMode="Extended"
+                                 MaxHeight="162"
+                                 Background="Transparent" BorderThickness="0"
+                                 VirtualizingPanel.IsVirtualizing="True"
+                                 VirtualizingPanel.VirtualizationMode="Recycling"
+                                 VirtualizingPanel.ScrollUnit="Pixel"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ItemContainerStyle="{StaticResource FileItemStyle}"
+                                 ItemTemplate="{StaticResource FileRowTemplate}"
+                                 MouseDoubleClick="FileList_MouseDoubleClick"
+                                 PreviewMouseLeftButtonDown="FileList_PreviewMouseLeftButtonDown"
+                                 PreviewMouseLeftButtonUp="FileList_PreviewMouseLeftButtonUp"
+                                 PreviewMouseMove="FileList_PreviewMouseMove"
+                                 ContextMenuOpening="FileList_ContextMenuOpening"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Row 5: Main Virtualized Multi-Select File List -->
+                <ListBox Grid.Row="5" x:Name="MainListBox"
+                         SelectionMode="Extended"
+                         AllowDrop="True"
+                         PreviewDragOver="MainListBox_PreviewDragOver"
+                         Drop="MainListBox_Drop"
+                         Background="Transparent" BorderThickness="0"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.ScrollUnit="Pixel"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ItemContainerStyle="{StaticResource FileItemStyle}"
+                         ItemTemplate="{StaticResource FileRowTemplate}"
+                         MouseDoubleClick="FileList_MouseDoubleClick"
+                         PreviewMouseLeftButtonDown="FileList_PreviewMouseLeftButtonDown"
+                         PreviewMouseLeftButtonUp="FileList_PreviewMouseLeftButtonUp"
+                         PreviewMouseMove="FileList_PreviewMouseMove"
+                         ContextMenuOpening="FileList_ContextMenuOpening"/>
+
+                <!-- Row 6: Footer Status -->
+                <Grid x:Name="LegacyFooterBar" Grid.Row="6" Margin="2,8,2,2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="StatusText" Text="熊猫烧香 · 拖拽即可发企微 / 微信" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="CountText" Grid.Column="1" Text="0 项" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,0"/>
+                </Grid>
+
+                <!-- Overlay Drawer A: Dual-Source Wallpaper Fusion Center (Bing Daily + Win Official Insider On-Demand) -->
+                <Border x:Name="WallpaperDrawer" Grid.Row="1" Grid.RowSpan="6" Visibility="Collapsed"
+                        AllowDrop="True" PreviewDragOver="WallpaperDrawer_PreviewDragOver" Drop="WallpaperDrawer_Drop"
+                        Background="{DynamicResource DrawerBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+                        BorderThickness="1" CornerRadius="12" Padding="10">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" Margin="0,0,0,8" Background="Transparent" MouseLeftButtonDown="FloatingDrawerHeader_MouseLeftButtonDown">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Background="#22F5C451" BorderBrush="#55F5C451" BorderThickness="1" CornerRadius="5" Padding="5,1.5" Margin="0,0,7,0" VerticalAlignment="Center">
+                                    <TextBlock Text="太清" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentGoldBrush}"/>
+                                </Border>
+                                <TextBlock Text="融合壁纸仙境" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="WallpaperCountLabel" Text="" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="8,2,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <CheckBox x:Name="WpEnabledInlineCheck" Content="启用壁纸" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"
+                                          VerticalAlignment="Center" Margin="0,0,8,0"
+                                          Checked="WpEnabledInline_Changed" Unchecked="WpEnabledInline_Changed"/>
+                                <Button Content="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Width="26" Height="24" Padding="0"
+                                        Style="{StaticResource HeaderBtnStyle}" Click="CloseDrawers_Click"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Source Mode + Auto Rotate -->
+                        <Grid Grid.Row="1" Margin="0,0,0,7">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <RadioButton x:Name="WpModeFusion" Content="融合" GroupName="WpSourceMode" Style="{StaticResource ChipStyle}" Padding="6,3" Margin="0,0,4,0" Checked="WpSourceMode_Changed"/>
+                                <RadioButton x:Name="WpModeBing" Content="Bing" GroupName="WpSourceMode" Style="{StaticResource ChipStyle}" Padding="6,3" Margin="0,0,4,0" Checked="WpSourceMode_Changed"/>
+                                <RadioButton x:Name="WpModeInsider" Content="Win内测" GroupName="WpSourceMode" Style="{StaticResource ChipStyle}" Padding="6,3" Margin="0,0,4,0" Checked="WpSourceMode_Changed"/>
+                                <RadioButton x:Name="WpModeFav" Content="★收藏" GroupName="WpSourceMode" Style="{StaticResource ChipStyle}" Padding="6,3" Margin="0,0,4,0" Checked="WpSourceMode_Changed"/>
+                                <RadioButton x:Name="WpModeCatalog" Content="官方包库" GroupName="WpSourceMode" Style="{StaticResource ChipStyle}" Padding="6,3" Margin="0,0,4,0" Checked="WpSourceMode_Changed"/>
+                            </WrapPanel>
+                            <ComboBox x:Name="WpAutoRotateCombo" Grid.Column="1" Width="88" FontSize="11" SelectionChanged="WpAutoRotate_Changed">
+                                <ComboBoxItem Tag="Manual" Content="手动切换"/>
+                                <ComboBoxItem Tag="Daily" Content="每天轮换"/>
+                                <ComboBoxItem Tag="Every6Hours" Content="每6小时"/>
+                                <ComboBoxItem Tag="Hourly" Content="每小时"/>
+                            </ComboBox>
+                        </Grid>
+
+                        <!-- Local Gallery Action Bar -->
+                        <WrapPanel x:Name="WpLocalActionBar" Grid.Row="2" Margin="0,0,0,7">
+                            <Button x:Name="SyncWallpaperBtn" Style="{StaticResource HeaderBtnStyle}" Click="SyncWallpapers_Click" Margin="0,0,5,4">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Margin="0,1,4,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="同步去重" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource HeaderBtnStyle}" Click="NextWallpaper_Click" Margin="0,0,5,4">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE893;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Margin="0,1,4,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="下一张" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Content="＋ 导入 ZIP/图" ToolTip="导入微软内测邮件附带的壁纸 ZIP 或图片（也可直接拖进此窗口）"
+                                    Style="{StaticResource HeaderBtnStyle}" Click="ImportInsider_Click" Margin="0,0,5,4"/>
+                            <Button Style="{StaticResource HeaderBtnStyle}" Click="OpenCatalogTab_Click" Margin="0,0,0,4"
+                                    ToolTip="浏览微软官方近几年内测 / 设计壁纸包并按需下载">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Margin="0,1,4,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="按需下内测包" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+
+                        <!-- On-Demand Official Catalog Action Bar -->
+                        <WrapPanel x:Name="WpCatalogActionBar" Grid.Row="2" Visibility="Collapsed" Margin="0,0,0,7">
+                            <Button x:Name="RefreshCatalogBtn" Style="{StaticResource HeaderBtnStyle}" Click="RefreshCatalog_Click" Margin="0,0,6,4">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Margin="0,1,4,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="刷新官网目录" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource HeaderBtnStyle}" Click="OpenInsiderWeb_Click" Margin="0,0,6,4"
+                                    ToolTip="在浏览器打开微软官方设计壁纸库 (microsoft.design/wallpapers)">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE774;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Margin="0,1,4,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="打开微软壁纸官网" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+
+                        <!-- Banners: Disabled State / Bing Client Conflict -->
+                        <StackPanel Grid.Row="3">
+                            <Border x:Name="WallpaperDisabledBanner" Visibility="Collapsed"
+                                    Background="#2464748B" BorderBrush="#5594A3B8" BorderThickness="1" CornerRadius="7" Padding="8,6" Margin="0,0,0,7">
+                                <TextBlock Text="内置壁纸功能已关闭：后台已彻底停止壁纸拉取与自动换图，不占用网络与内存。勾选右上角「启用壁纸」即可随时恢复。"
+                                           FontSize="10.8" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                            </Border>
+                            <Border x:Name="BingAppConflictHint" Visibility="Collapsed"
+                                    Background="#24F59E0B" BorderBrush="#55F59E0B" BorderThickness="1" CornerRadius="7" Padding="8,5" Margin="0,0,0,7">
+                                <TextBlock Text="检测到微软 Bing 壁纸客户端在后台运行，自动轮换已主动避让；如需本工具接管换图，可退出原客户端。"
+                                           FontSize="10.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Local Wallpaper Gallery -->
+                        <ListBox Grid.Row="4" x:Name="WallpaperListBox"
+                                 Background="Transparent" BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 VirtualizingPanel.IsVirtualizing="True"
+                                 VirtualizingPanel.ScrollUnit="Pixel"
+                                 ItemContainerStyle="{StaticResource WallpaperItemStyle}"
+                                 ItemTemplate="{StaticResource WallpaperCardTemplate}"
+                                 SelectionChanged="WallpaperListBox_SelectionChanged"/>
+
+                        <!-- On-Demand Official Insider / Microsoft Design Catalog -->
+                        <ListBox Grid.Row="4" x:Name="InsiderCatalogListBox" Visibility="Collapsed"
+                                 Background="Transparent" BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 VirtualizingPanel.IsVirtualizing="True"
+                                 VirtualizingPanel.ScrollUnit="Pixel"
+                                 ItemContainerStyle="{StaticResource WallpaperItemStyle}"
+                                 ItemTemplate="{StaticResource InsiderPackCardTemplate}"/>
+
+                        <TextBlock x:Name="WallpaperFooterHint" Grid.Row="5" Text="Bing 每日 UHD 已自动按图去重 · 切到「官方包库」可按需下载微软近几年内测与设计壁纸包"
+                                   FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="2,6,2,0" TextTrimming="CharacterEllipsis"/>
+                    </Grid>
+                </Border>
+
+                <!-- Overlay Drawer B: Lightweight Settings Panel -->
+                <Border x:Name="SettingsDrawer" Grid.Row="1" Grid.RowSpan="6" Visibility="Collapsed"
+                        Background="{DynamicResource DrawerBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+                        BorderThickness="1" CornerRadius="12" Padding="12">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10" Background="Transparent" MouseLeftButtonDown="FloatingDrawerHeader_MouseLeftButtonDown">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="☯" FontSize="14" Foreground="{DynamicResource AccentGoldBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="道场与工作台设置" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <Button Content="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" HorizontalAlignment="Right" Width="26" Height="24" Padding="0"
+                                        Style="{StaticResource HeaderBtnStyle}" Click="CloseDrawers_Click"/>
+                            </Grid>
+
+                            <!-- Cyber Taoism × Guochao Compact Brand Card -->
+                            <Border BorderBrush="#66F5C451" BorderThickness="1" CornerRadius="10" Padding="10,9" Margin="0,0,0,12">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#2822D3EE" Offset="0"/>
+                                        <GradientStop Color="#26F5C451" Offset="0.55"/>
+                                        <GradientStop Color="#28E11D48" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="40" Height="40" CornerRadius="10" Padding="1.5" Margin="0,0,10,0"
+                                            Background="#DD0C111E" BorderBrush="#99F5C451" BorderThickness="1" VerticalAlignment="Center">
+                                        <Image Source="pack://application:,,,/Assets/PandaSanqing_256.png"
+                                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="SettingsBrandTitle" Text="熊猫烧香 v3.5.0" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                            <Border Background="#CCBE123C" CornerRadius="3.5" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock Text="祭拜三清" FontSize="8.8" FontWeight="Bold" Foreground="#FEF08A"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Text="赛博道观 · 玉清软件 · 上清文件 · 太清壁纸" FontSize="10.2" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="SettingsUpdateBtn" Content="更新" Style="{StaticResource HeaderBtnStyle}" Click="CheckUpdate_Click" Margin="0,0,5,0"/>
+                                        <Button Content="三清殿" ToolTip="打开关于熊猫烧香" Style="{StaticResource HeaderBtnStyle}" Click="About_Click"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- Workspace Layout Mode Switcher (Single Source of Truth) -->
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Text="工作台布局模式（实时切换）" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,5"/>
+                                <ComboBox x:Name="LayoutModeCombo" FontSize="11.5" SelectionChanged="LayoutModeCombo_Changed">
+                                    <ComboBoxItem Tag="TopRollup" Content="顶部多窗口并排（居中隐身抽屉 · 推荐）"/>
+                                    <ComboBoxItem Tag="RightVertical" Content="右侧多窗口竖排（贴边常驻堆叠）"/>
+                                    <ComboBoxItem Tag="RightTwoCol" Content="右侧多窗口双列摊开"/>
+                                    <ComboBoxItem Tag="SingleWindow" Content="旧版单窗口模式"/>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <!-- Glass Opacity -->
+                            <Grid Margin="0,0,0,4">
+                                <TextBlock Text="毛玻璃背景不透明度" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock x:Name="OpacityValText" HorizontalAlignment="Right" FontSize="11.5" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold"/>
+                            </Grid>
+                            <Slider x:Name="GlassOpacitySlider" Minimum="0.10" Maximum="0.90" TickFrequency="0.02" IsSnapToTickEnabled="False"
+                                    ValueChanged="GlassOpacitySlider_ValueChanged" Margin="0,0,0,12"/>
+
+                            <!-- Font Size & Archive Days -->
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="列表字号" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
+                                    <ComboBox x:Name="FontSizeCombo" FontSize="11.5" SelectionChanged="FontSizeCombo_Changed">
+                                        <ComboBoxItem Tag="11.5" Content="紧凑 (11.5)"/>
+                                        <ComboBoxItem Tag="12.5" Content="标准 (12.5)"/>
+                                        <ComboBoxItem Tag="13.5" Content="舒适 (13.5)"/>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="旧文件归档阈值" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
+                                    <ComboBox x:Name="ArchiveDaysCombo" FontSize="11.5" SelectionChanged="ArchiveDaysCombo_Changed">
+                                        <ComboBoxItem Tag="30" Content="30 天前"/>
+                                        <ComboBoxItem Tag="60" Content="60 天前"/>
+                                        <ComboBoxItem Tag="90" Content="90 天前"/>
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Auto-Hide Delay -->
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Text="鼠标移开自动隐藏 / 卷起延迟（全部抽屉）" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
+                                <ComboBox x:Name="AutoHideDelayCombo" FontSize="11.5" SelectionChanged="AutoHideDelayCombo_Changed">
+                                    <ComboBoxItem Tag="0" Content="即时隐藏 (0 秒)"/>
+                                    <ComboBoxItem Tag="200" Content="极快 (0.2 秒)"/>
+                                    <ComboBoxItem Tag="400" Content="默认 (0.4 秒)"/>
+                                    <ComboBoxItem Tag="1000" Content="稍慢 (1.0 秒)"/>
+                                    <ComboBoxItem Tag="2000" Content="较慢 (2.0 秒)"/>
+                                    <ComboBoxItem Tag="3000" Content="很慢 (3.0 秒)"/>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <!-- Behavior Checkboxes (Deduplicated & Clear) -->
+                            <CheckBox x:Name="NativeSplitDesktopCheck" Content="原生桌面左右分栏（左软件右文件 · 新文件自动归位）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="DoubleClickToggleCheck" Content="双击桌面空白处一键隐藏 / 显示全部图标"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="EdgeHintGlowCheck" Content="顶边/侧边隐藏抽屉保留 2px 青金微光感应线（方便定位）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="ShowDesktopBoxCheck" Content="显示顶部「桌面文件」抽屉（默认关闭，用原生桌面）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="WallpaperFeatureCheck" Content="启用内置融合壁纸中心（关闭后彻底停用换图与后台拉取）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="AutoWallpaperThemeCheck" Content="按壁纸明暗自动切换深 / 浅毛玻璃（推荐）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="LockAllBoxesCheck" Content="锁定全部抽屉位置与大小（防误拖）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="EdgeAutoHideCheck" Content="单窗口模式：右侧贴边自动隐藏"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="TakeoverCheck" Content="旧版接管模式（隐藏原生桌面，用左侧替代窗口）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="TrayAnimationCheck" Content="托盘动态烧香微动效（香火呼吸 + 轻烟）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="AutoCheckUpdatesCheck" Content="每日静默检测 GitHub 新版本（仅气泡提醒，不自动安装）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="AutoStartCheck" Content="开机自动启动"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,12"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+
+                            <!-- Quick Actions -->
+                            <WrapPanel Margin="0,0,0,10">
+                                <Button Style="{StaticResource HeaderBtnStyle}" Click="ReorderNativeDesktop_Click" Margin="0,0,6,6">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE8FD;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Margin="0,1,5,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="一键重排桌面" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Content="＋ 新建文件夹抽屉" Style="{StaticResource HeaderBtnStyle}" Click="NewFolderBox_Click" Margin="0,0,6,6"/>
+                                <Button Content="打开壁纸目录" Style="{StaticResource HeaderBtnStyle}" Click="OpenWallpapersFolder_Click" Margin="0,0,6,6"/>
+                                <Button Content="打开配置目录" Style="{StaticResource HeaderBtnStyle}" Click="OpenConfigFolder_Click" Margin="0,0,6,6"/>
+                                <Button Content="查看新手引导" Style="{StaticResource HeaderBtnStyle}" Click="ShowOnboarding_Click" Margin="0,0,6,6"/>
+                                <Button Content="重置左侧图标顺序" Style="{StaticResource HeaderBtnStyle}" Click="ResetLeftOrder_Click" Margin="0,0,0,6"/>
+                            </WrapPanel>
+
+                            <!-- Diagnostic & Recovery -->
+                            <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="9" Margin="0,0,0,4">
+                                <StackPanel>
+                                    <TextBlock x:Name="SettingsDiagText" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
+                                    <Button x:Name="ElevatedRelaunchBtn" Visibility="Collapsed" Content="以普通权限重启（修复拖拽发企微）"
+                                            Style="{StaticResource HeaderBtnStyle}" Click="RelaunchNormal_Click" Margin="0,8,0,0" HorizontalAlignment="Left"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+
+            <!-- 2. Collapsed Frosted Capsule Pill View -->
+            <Grid x:Name="CollapsedView" Visibility="Collapsed" Cursor="Hand"
+                  Background="Transparent"
+                  MouseLeftButtonDown="CollapsedPill_MouseLeftButtonDown">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="10,0">
+                    <Image Source="pack://application:,,,/Assets/PandaSanqing_256.png" Width="20" Height="20" Margin="0,0,6,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock Text="熊猫烧香" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="PillCountText" Text=" · 展开" FontSize="11.5" Foreground="{DynamicResource AccentGoldBrush}" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- 3. Edge Auto-Hide Sleek Strip (Roll-up Mode) -->
+            <Grid x:Name="EdgeStripView" Visibility="Collapsed" Cursor="Hand" Background="#550E7490"
+                  MouseLeftButtonDown="EdgeStrip_MouseDown">
+                <Border Width="3" Height="64" CornerRadius="2" Background="#EEF5C451" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+
+            <!-- Custom frameless resize grips for single-window mode -->
+            <Grid x:Name="MainResizeGripsLayer" Visibility="Collapsed">
+                <Thumb Width="6" HorizontalAlignment="Left" Margin="0,42,0,10" Cursor="SizeWE" Tag="L"
+                       Style="{StaticResource MainResizeThumbStyle}" DragDelta="MainResizeThumb_DragDelta" DragCompleted="MainResizeThumb_DragCompleted"/>
+                <Thumb Width="6" HorizontalAlignment="Right" Margin="0,42,0,10" Cursor="SizeWE" Tag="R"
+                       Style="{StaticResource MainResizeThumbStyle}" DragDelta="MainResizeThumb_DragDelta" DragCompleted="MainResizeThumb_DragCompleted"/>
+                <Thumb Height="6" VerticalAlignment="Bottom" Margin="10,0,10,0" Cursor="SizeNS" Tag="B"
+                       Style="{StaticResource MainResizeThumbStyle}" DragDelta="MainResizeThumb_DragDelta" DragCompleted="MainResizeThumb_DragCompleted"/>
+                <Thumb Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Bottom" Cursor="SizeNESW" Tag="BL"
+                       Style="{StaticResource MainResizeThumbStyle}" DragDelta="MainResizeThumb_DragDelta" DragCompleted="MainResizeThumb_DragCompleted"/>
+                <Thumb Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="SizeNWSE" Tag="BR"
+                       Style="{StaticResource MainResizeThumbStyle}" DragDelta="MainResizeThumb_DragDelta" DragCompleted="MainResizeThumb_DragCompleted"/>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
