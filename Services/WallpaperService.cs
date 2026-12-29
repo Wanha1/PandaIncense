@@ -116,8 +116,11 @@ public class WallpaperService
     {
         try
         {
+            Directory.CreateDirectory(BingDir);
             var json = JsonSerializer.Serialize(_bingMeta, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_bingMetaPath, json);
+            string tmp = _bingMetaPath + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, _bingMetaPath, overwrite: true);
         }
         catch { }
     }
@@ -230,11 +233,24 @@ public class WallpaperService
         return removed;
     }
 
-    public async Task<(int Downloaded, int LocalMirrored, int Deduplicated, string Summary, string? ReplacementWallpaperPath)> SyncBingDailyAsync(int count = 8, CancellationToken ct = default, string? currentWallpaperPath = null)
+    public async Task<(int Downloaded, int LocalMirrored, int Deduplicated, string Summary, string? ReplacementWallpaperPath)> SyncBingDailyAsync(
+        int count = 8,
+        CancellationToken ct = default,
+        string? currentWallpaperPath = null,
+        IEnumerable<string>? protectedPaths = null)
     {
         int downloaded = 0;
         int deduped = DeduplicateBingDirectory(currentWallpaperPath, out string? replacementPath);
         string? effectiveCurrent = replacementPath ?? currentWallpaperPath;
+        var protectedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (protectedPaths != null)
+        {
+            foreach (var p in protectedPaths)
+            {
+                if (!string.IsNullOrWhiteSpace(p)) protectedSet.Add(p);
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(effectiveCurrent)) protectedSet.Add(effectiveCurrent);
 
         try
         {
@@ -324,9 +340,13 @@ public class WallpaperService
             // Mirror any older Bing Wallpaper app photos whose canonical key isn't already present
             int mirrored = MirrorLocalBingAppCache();
             deduped += DeduplicateBingDirectory(effectiveCurrent, out var repl2);
-            if (!string.IsNullOrWhiteSpace(repl2)) replacementPath = repl2;
+            if (!string.IsNullOrWhiteSpace(repl2))
+            {
+                replacementPath = repl2;
+                protectedSet.Add(repl2);
+            }
+            PruneOldBingWallpapers(maxKeep: 30, protectedSet);
             SaveBingMeta();
-            PruneOldBingWallpapers(maxKeep: 30);
 
             string summary = $"Bing 同步完成：新增 {downloaded} 张";
             if (mirrored > 0) summary += $"，补充缓存 {mirrored} 张";
@@ -1034,20 +1054,42 @@ public class WallpaperService
         }
     }
 
-    private void PruneOldBingWallpapers(int maxKeep)
+    private void PruneOldBingWallpapers(int maxKeep, HashSet<string>? protectedPaths = null)
     {
         try
         {
+            bool IsProtected(FileInfo fi)
+            {
+                if (protectedPaths == null || protectedPaths.Count == 0) return false;
+                if (protectedPaths.Contains(fi.FullName)) return true;
+                return protectedPaths.Any(p => string.Equals(Path.GetFileName(p), fi.Name, StringComparison.OrdinalIgnoreCase));
+            }
+
             var files = Directory.EnumerateFiles(BingDir)
                 .Where(IsImageFile)
                 .Select(f => new FileInfo(f))
                 .OrderByDescending(f => f.Name)
-                .Skip(maxKeep)
                 .ToList();
 
-            foreach (var f in files)
+            var toDelete = files.Skip(maxKeep).Where(f => !IsProtected(f)).ToList();
+            foreach (var f in toDelete)
             {
-                try { f.Delete(); } catch { }
+                try
+                {
+                    f.Delete();
+                    _bingMeta.Remove(f.Name);
+                }
+                catch { }
+            }
+
+            // Remove stale metadata entries whose image files no longer exist on disk
+            var existingNames = new HashSet<string>(
+                Directory.EnumerateFiles(BingDir).Where(IsImageFile).Select(Path.GetFileName)!,
+                StringComparer.OrdinalIgnoreCase);
+            var staleKeys = _bingMeta.Keys.Where(k => !existingNames.Contains(k)).ToList();
+            foreach (var k in staleKeys)
+            {
+                _bingMeta.Remove(k);
             }
         }
         catch { }

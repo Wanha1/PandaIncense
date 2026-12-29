@@ -91,6 +91,7 @@ public class FileAggregatorService : IDisposable
             var fsw = new FileSystemWatcher(path)
             {
                 IncludeSubdirectories = includeSubdirs,
+                InternalBufferSize = 32768,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime | NotifyFilters.DirectoryName,
                 EnableRaisingEvents = true
             };
@@ -123,6 +124,16 @@ public class FileAggregatorService : IDisposable
             fsw.Changed += (_, e) => OnEvent(e.FullPath);
             fsw.Deleted += (_, e) => OnEvent(e.FullPath);
             fsw.Renamed += (_, e) => { OnEvent(e.OldFullPath); OnEvent(e.FullPath); };
+            fsw.Error += (_, _) =>
+            {
+                OnEvent(null);
+                try
+                {
+                    fsw.EnableRaisingEvents = false;
+                    fsw.EnableRaisingEvents = true;
+                }
+                catch { }
+            };
             _watchers.Add(fsw);
         }
         catch { }

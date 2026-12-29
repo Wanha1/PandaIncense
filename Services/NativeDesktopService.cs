@@ -160,6 +160,20 @@ public static class NativeDesktopService
     [DllImport("user32.dll")]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT_PT
+    {
+        public int X, Y;
+    }
+
+    private const uint GA_ROOT = 2;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT_PT pt);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
 
@@ -264,6 +278,35 @@ public static class NativeDesktopService
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Returns true only when the screen pixel belongs to the Windows desktop wallpaper layer
+    /// or to our own drawer window (so maximized Chrome/Edge/Word tabs never trigger hidden drawer unrolls behind them).
+    /// </summary>
+    public static bool IsPointOnDesktopOrWindow(int screenX, int screenY, IntPtr ownHwnd)
+    {
+        try
+        {
+            IntPtr hit = WindowFromPoint(new POINT_PT { X = screenX, Y = screenY });
+            if (hit == IntPtr.Zero) return true;
+            if (ownHwnd != IntPtr.Zero && (hit == ownHwnd || GetAncestor(hit, GA_ROOT) == ownHwnd))
+                return true;
+
+            var (host, defView, listView) = FindDesktopShellWindows();
+            if (hit == listView || hit == defView || hit == host)
+                return true;
+
+            var cls = _clsBuf ??= new System.Text.StringBuilder(64);
+            cls.Clear();
+            GetClassName(hit, cls, cls.Capacity);
+            string clsName = cls.ToString();
+            return clsName is "Progman" or "WorkerW" or "SHELLDLL_DefView" or "SysListView32";
+        }
+        catch
+        {
+            return true;
         }
     }
 

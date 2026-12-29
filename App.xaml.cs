@@ -186,7 +186,12 @@ public partial class App : System.Windows.Application
         {
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskWorkbench");
             Directory.CreateDirectory(dir);
-            File.AppendAllText(Path.Combine(dir, "error.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {tag}: {ex}\r\n");
+            var logPath = Path.Combine(dir, "error.log");
+            if (File.Exists(logPath) && new FileInfo(logPath).Length > 512 * 1024)
+            {
+                try { File.Move(logPath, logPath + ".old", overwrite: true); } catch { }
+            }
+            File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {tag}: {ex}\r\n");
         }
         catch { }
     }

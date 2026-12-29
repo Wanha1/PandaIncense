@@ -78,20 +78,13 @@ public static class AppConfigService
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskWorkbench");
 
     private static readonly string ConfigPath = Path.Combine(ConfigDir, "config.json");
+    private static readonly string ConfigBackupPath = Path.Combine(ConfigDir, "config.json.bak");
+    private static readonly string ConfigTempPath = Path.Combine(ConfigDir, "config.json.tmp");
 
     public static WorkbenchConfig Load()
     {
-        bool existedBefore = File.Exists(ConfigPath);
-        WorkbenchConfig? cfg = null;
-        try
-        {
-            if (existedBefore)
-            {
-                var json = File.ReadAllText(ConfigPath);
-                cfg = JsonSerializer.Deserialize<WorkbenchConfig>(json);
-            }
-        }
-        catch { }
+        bool existedBefore = File.Exists(ConfigPath) || File.Exists(ConfigBackupPath);
+        WorkbenchConfig? cfg = TryDeserializeConfig(ConfigPath) ?? TryDeserializeConfig(ConfigBackupPath);
 
         cfg ??= new WorkbenchConfig();
         cfg.IsFirstLaunch = !existedBefore;
@@ -398,13 +391,33 @@ public static class AppConfigService
         }
     }
 
+    private static WorkbenchConfig? TryDeserializeConfig(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var json = File.ReadAllText(path);
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            return JsonSerializer.Deserialize<WorkbenchConfig>(json);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static void Save(WorkbenchConfig config)
     {
         try
         {
             Directory.CreateDirectory(ConfigDir);
             var json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(ConfigPath, json);
+            File.WriteAllText(ConfigTempPath, json);
+            if (File.Exists(ConfigPath))
+            {
+                try { File.Copy(ConfigPath, ConfigBackupPath, overwrite: true); } catch { }
+            }
+            File.Move(ConfigTempPath, ConfigPath, overwrite: true);
         }
         catch { }
     }

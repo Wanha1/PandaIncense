@@ -52,7 +52,8 @@
 ### 6. 极致低占用与省电架构
 - **前台感知鼠标钩子**：通过 `SetWinEventHook` 仅在切到桌面时挂载 `WH_MOUSE_LL`，在浏览器、办公软件与游戏中 **0 鼠标移动唤醒**。
 - **单一共享热区探测 + 隐藏释放 DWM 模糊层**：多抽屉共用单个低功耗 `Background` 定时器，收起隐藏时关闭 `WCA` 模糊表面并收紧虚拟化预缓存，自动执行工作集修剪（静置工作集可压低至 ~18–25 MB，CPU < 0.02%）。
-- **分域增量监听 + 锁屏暂停**：哪个目录变动只刷新对应抽屉；锁屏及全屏游戏/视频期间自动暂停动画与探测。
+- **分域增量监听 + 睡眠/锁屏自愈**：哪个目录变动只刷新对应抽屉，`FileSystemWatcher` 缓冲区扩至 32 KB 并支持溢出自动恢复；锁屏与全屏时暂停动画/探测，合盖睡眠唤醒后自动重建桌面句柄并重锚抽屉。
+- **长期常驻防坑**：配置文件原子写入并自动保留 `.bak` 备份防断电损坏；30 天壁纸自动清理永久保护当前在用与「★ 收藏」壁纸；最大化浏览器/文档窗口顶栏不会误触发背后抽屉弹出；日志超 512 KB 自动轮转。
 
 ### 7. 绿色安全与 GitHub 在线热更新
 - **初次入殿引导**：首次启动绝不擅自换壁纸、绝不擅自打乱桌面图标，开机自启默认不勾选；开启自启后若移动 `.exe` 位置，启动时自动修复注册表路径。
@@ -63,12 +64,13 @@
 
 ## 下载与安装
 
-前往 **[GitHub Releases 最新版](https://github.com/Wanha1/PandaIncense/releases/latest)** 下载（下载后可随意重命名为 `熊猫烧香.exe`）：
+前往 **[GitHub Releases 最新版](https://github.com/Wanha1/PandaIncense/releases/latest)** 查看更新说明，或**直接点击下表文件名立即下载**（下载后可随意重命名为 `熊猫烧香.exe`）：
 
-| 版本 | 资产文件名 | 体积 | 适合人群 |
+| 版本 | 资产文件名（点击直下） | 体积 | 适合人群 |
 | :--- | :--- | :--- | :--- |
-| **轻量单文件版（推荐）** | `PandaIncense-win-x64.exe` | ~1.5 MB | 绝大多数 Win11 用户（需已安装微软官方 `.NET 8 Desktop Runtime`） |
-| **独立零依赖单文件版** | `PandaIncense-win-x64-standalone.exe` | ~68 MB | 不想安装任何运行库、双击即跑的用户 |
+| **轻量单文件版（推荐）** | [`PandaIncense-win-x64.exe`](https://github.com/Wanha1/PandaIncense/releases/latest/download/PandaIncense-win-x64.exe) | ~1.5 MB | 绝大多数 Win11 用户（需已安装微软官方 `.NET 8 Desktop Runtime`） |
+| **独立零依赖单文件版** | [`PandaIncense-win-x64-standalone.exe`](https://github.com/Wanha1/PandaIncense/releases/latest/download/PandaIncense-win-x64-standalone.exe) | ~68 MB | 不想安装任何运行库、双击即跑的用户 |
+| **SHA-256 校验文件** | [`SHA256SUMS.txt`](https://github.com/Wanha1/PandaIncense/releases/latest/download/SHA256SUMS.txt) | — | 核对下载包完整性 |
 
 ### 首次运行提示下载「.NET Desktop Runtime 8」？
 

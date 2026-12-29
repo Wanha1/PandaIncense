@@ -218,6 +218,7 @@ public partial class MainWindow : Window
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         SystemEvents.SessionEnding += OnSessionEnding;
         SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         _isDarkTheme = ResolveIsDarkTheme();
         ApplyThemeResources(_isDarkTheme);
@@ -1491,6 +1492,33 @@ public partial class MainWindow : Window
 
     // === Closing & Geometry ===
 
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+        {
+            _ = OnSystemPowerResumedAsync();
+        }
+    }
+
+    private async Task OnSystemPowerResumedAsync()
+    {
+        await Task.Delay(1500);
+        if (_isExiting) return;
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (_isExiting) return;
+            NativeDesktopService.InvalidateDesktopShellCache();
+            _windowHelper.RefreshDesktopShellCache();
+            foreach (var b in _boxWindows) b.Reanchor();
+            if (_config.TakeoverNativeDesktop) _leftAppsWindow?.Reanchor();
+            else if (!_config.MultiBoxMode && !_windowHelper.IsPeeking && IsVisible)
+            {
+                _windowHelper.SetDesktopLayerMode(showWindow: false);
+            }
+            SyncSharedEdgeProbeTimer();
+        });
+    }
+
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
         if (e.Reason == SessionSwitchReason.SessionLock)
@@ -1568,6 +1596,7 @@ public partial class MainWindow : Window
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         SystemEvents.SessionEnding -= OnSessionEnding;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _edgeCollapseTimer.Stop();
         _sharedEdgeProbeTimer.Stop();
         _memoryTrimTimer.Stop();
@@ -2780,7 +2809,7 @@ public partial class MainWindow : Window
                 string? curPath = dedupReplacement ?? _config.CurrentWallpaperPath;
                 if (needBingSync)
                 {
-                    var bingRes = await _wallpapers.SyncBingDailyAsync(8, currentWallpaperPath: curPath);
+                    var bingRes = await _wallpapers.SyncBingDailyAsync(8, currentWallpaperPath: curPath, protectedPaths: _config.FavoriteWallpaperPaths);
                     if (!string.IsNullOrWhiteSpace(bingRes.ReplacementWallpaperPath))
                     {
                         dedupReplacement = bingRes.ReplacementWallpaperPath;
@@ -2829,7 +2858,7 @@ public partial class MainWindow : Window
             string today = DateTime.Now.ToString("yyyy-MM-dd");
             if (!string.Equals(_config.LastBingSyncDate, today, StringComparison.Ordinal))
             {
-                var bingRes = await _wallpapers.SyncBingDailyAsync(8, currentWallpaperPath: _config.CurrentWallpaperPath);
+                var bingRes = await _wallpapers.SyncBingDailyAsync(8, currentWallpaperPath: _config.CurrentWallpaperPath, protectedPaths: _config.FavoriteWallpaperPaths);
                 if (!string.IsNullOrWhiteSpace(bingRes.ReplacementWallpaperPath))
                 {
                     _config.CurrentWallpaperPath = bingRes.ReplacementWallpaperPath;

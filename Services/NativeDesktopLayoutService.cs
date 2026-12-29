@@ -263,6 +263,7 @@ public sealed class NativeDesktopLayoutService : IDisposable
             var fsw = new FileSystemWatcher(dir)
             {
                 IncludeSubdirectories = false,
+                InternalBufferSize = 32768,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
                 EnableRaisingEvents = true
             };
@@ -301,6 +302,16 @@ public sealed class NativeDesktopLayoutService : IDisposable
                 {
                     _knownItems.Remove(e.FullPath);
                 }
+            };
+            fsw.Error += (_, _) =>
+            {
+                if (IsEnabled) NewItemDetected?.Invoke();
+                try
+                {
+                    fsw.EnableRaisingEvents = false;
+                    fsw.EnableRaisingEvents = true;
+                }
+                catch { }
             };
             _watchers.Add(fsw);
         }

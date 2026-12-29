@@ -70,6 +70,7 @@ public static class ShellLinkResolver
         }
 
         if (toResolve.Count == 0) return results;
+        if (Cache.Count > 1000) Cache.Clear();
 
         IShellLinkW? link = null;
         try

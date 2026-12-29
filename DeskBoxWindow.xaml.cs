@@ -433,7 +433,7 @@ public partial class DeskBoxWindow : Window
                 var sw = Stopwatch.StartNew();
                 while (Volatile.Read(ref _animVersion) == myVersion)
                 {
-                    DwmFlush();
+                    if (DwmFlush() != 0) Thread.Sleep(8);
                     if (Volatile.Read(ref _animVersion) != myVersion) return;
 
                     double p = Math.Clamp(sw.Elapsed.TotalMilliseconds / durationMs, 0.0, 1.0);
@@ -1128,6 +1128,13 @@ public partial class DeskBoxWindow : Window
             // Lazy single check shared across all boxes in this tick
             fullscreenCache ??= NativeDesktopService.IsForegroundWindowFullscreen();
             if (fullscreenCache == true)
+            {
+                _edgeHotzoneHits = 0;
+                return;
+            }
+
+            // Do not silently unroll behind maximized Chrome/Edge/Word tabs
+            if (!NativeDesktopService.IsPointOnDesktopOrWindow(rawX, rawY, new WindowInteropHelper(this).Handle))
             {
                 _edgeHotzoneHits = 0;
                 return;
