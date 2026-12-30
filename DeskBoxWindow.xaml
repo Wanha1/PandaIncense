@@ -114,6 +114,68 @@
             </Setter>
         </Style>
 
+        <Style x:Key="BoxFileGridItemStyle" TargetType="ListBoxItem">
+            <Setter Property="Width" Value="94"/>
+            <Setter Property="Height" Value="94"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="2,2,3,4"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="tileBd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8" Padding="4,6">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="tileBd" Property="Background" Value="{DynamicResource SurfaceHoverBrush}"/>
+                                <Setter TargetName="tileBd" Property="BorderBrush" Value="{DynamicResource RowBorderBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="tileBd" Property="Background" Value="{DynamicResource SurfaceSelectedBrush}"/>
+                                <Setter TargetName="tileBd" Property="BorderBrush" Value="{DynamicResource AccentGoldBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <DataTemplate x:Key="BoxFileGridTemplate">
+            <Grid ToolTip="{Binding TooltipText}" Background="Transparent">
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <Border Width="48" Height="46" CornerRadius="6" ClipToBounds="True" HorizontalAlignment="Center" Margin="0,0,0,4">
+                        <Image Source="{Binding GridThumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="Linear"/>
+                    </Border>
+                    <TextBlock Text="{Binding Name}" FontSize="10.5" Foreground="{DynamicResource TextPrimaryBrush}"
+                               TextAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                               MaxHeight="30" Width="82" LineHeight="14.5"/>
+                </StackPanel>
+                <TextBlock Text="★" Foreground="{Binding PinColor}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,1,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
+        </DataTemplate>
+
+        <ItemsPanelTemplate x:Key="BoxGridItemsPanel">
+            <WrapPanel Orientation="Horizontal"/>
+        </ItemsPanelTemplate>
+
+        <ItemsPanelTemplate x:Key="BoxListItemsPanel">
+            <VirtualizingStackPanel/>
+        </ItemsPanelTemplate>
+
         <DataTemplate x:Key="BoxFileRowTemplate">
             <Grid ToolTip="{Binding TooltipText}" Background="Transparent">
                 <Grid.ColumnDefinitions>
@@ -202,6 +264,9 @@
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
+                        <Button x:Name="ViewModeBtn" Content="&#xF0E2;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10.5"
+                                ToolTip="切换：列表视图 / 缩略图网格视图" Width="23" Height="24"
+                                Style="{StaticResource BoxBtnStyle}" Click="ViewModeBtn_Click" Margin="0,0,2,0"/>
                         <Button x:Name="AutoRollBtn" Content="自动卷" ToolTip="切换：离开自动卷帘折叠 / 固定常开"
                                 Style="{StaticResource BoxBtnStyle}" Click="AutoRollBtn_Click" Margin="0,0,3,0"/>
                         <Button x:Name="RollToggleBtn" Content="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"

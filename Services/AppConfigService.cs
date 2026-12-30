@@ -37,14 +37,19 @@ public class WorkbenchConfig
     public string? WxWorkFileCacheRoot { get; set; }
     public bool WxWorkCachePinned { get; set; }
 
-    // 2-source Wallpaper engine (Bing Daily + Windows Insider Official)
+    // 2-source Wallpaper engine (Bing Daily + Windows Insider Official + Custom Local Folders)
     public bool WallpaperFeatureEnabled { get; set; } = true;
-    public string WallpaperSourceMode { get; set; } = "Fusion"; // Fusion | Bing | Insider | Favorites
+    public string WallpaperSourceMode { get; set; } = "Fusion"; // Fusion | Bing | Insider | Local | Favorites
     public string WallpaperAutoMode { get; set; } = "Manual";   // Manual | Daily | Every6Hours | Hourly
     public string? CurrentWallpaperPath { get; set; }
     public DateTime? LastWallpaperSwitchUtc { get; set; }
     public string? LastBingSyncDate { get; set; }
     public List<string> FavoriteWallpaperPaths { get; set; } = new();
+    public List<string> CustomWallpaperFolders { get; set; } = new();
+
+    // v3.7.0 自动分类规则引擎（默认关闭自动移动，避免擅自移动用户文件）
+    public List<DesktopRule> ClassificationRules { get; set; } = new();
+    public bool AutoApplyRulesOnNewDesktopFile { get; set; } = false;
 
     // v3.0 Multi-Box Desktop Mode (Fences-style roll-up, multi-edge dock, custom folder boxes)
     public bool MultiBoxMode { get; set; } = true;
@@ -91,13 +96,15 @@ public static class AppConfigService
         cfg.PinnedPaths ??= new List<string>();
         cfg.LeftShortcutOrder ??= new List<string>();
         cfg.FavoriteWallpaperPaths ??= new List<string>();
+        cfg.CustomWallpaperFolders ??= new List<string>();
+        cfg.ClassificationRules ??= new List<DesktopRule>();
         cfg.Boxes ??= new List<DeskBoxConfig>();
         if (string.IsNullOrWhiteSpace(cfg.ThemeMode)) cfg.ThemeMode = "Auto";
         if (cfg.WindowWidth is < 340 or > 720) cfg.WindowWidth = 436;
         cfg.GlassOpacity = Math.Clamp(cfg.GlassOpacity, 0.10, 0.90);
         cfg.FontSizeBase = Math.Clamp(cfg.FontSizeBase, 11.0, 14.5);
         if (cfg.ArchiveStaleDays is < 7 or > 365) cfg.ArchiveStaleDays = 60;
-        if (cfg.WallpaperSourceMode is not ("Fusion" or "Bing" or "Insider" or "Favorites")) cfg.WallpaperSourceMode = "Fusion";
+        if (cfg.WallpaperSourceMode is not ("Fusion" or "Bing" or "Insider" or "Local" or "Favorites")) cfg.WallpaperSourceMode = "Fusion";
         if (cfg.WallpaperAutoMode is not ("Manual" or "Daily" or "Every6Hours" or "Hourly")) cfg.WallpaperAutoMode = "Manual";
         if (cfg.LayoutPreset is not ("TopRollup" or "RightVertical" or "RightTwoCol" or "SingleWindow"))
         {

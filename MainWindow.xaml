@@ -211,11 +211,12 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="116"/>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <Border CornerRadius="6" ClipToBounds="True" Height="68" Background="#22000000">
                     <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
                 </Border>
-                <StackPanel Grid.Column="1" Margin="9,1,2,1" VerticalAlignment="Center">
+                <StackPanel Grid.Column="1" Margin="9,1,4,1" VerticalAlignment="Center">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -234,6 +235,11 @@
                         <TextBlock Text="{Binding CurrentBadgeText}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                     </StackPanel>
                 </StackPanel>
+                <Button Grid.Column="2" Content="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12"
+                        Tag="{Binding}" ToolTip="高清大图预览 (Space) · 预览确认后再应用"
+                        Width="28" Height="28" Padding="0" VerticalAlignment="Center" Margin="2,0,1,0"
+                        Style="{StaticResource HeaderBtnStyle}"
+                        PreviewMouseLeftButtonDown="PreviewWallpaperBtn_MouseDown"/>
             </Grid>
         </DataTemplate>
 
@@ -468,6 +474,7 @@
                                 <RadioButton x:Name="WpModeFusion" Content="融合" GroupName="WpSourceMode" Style="{StaticResource ChipStyle}" Padding="6,3" Margin="0,0,4,0" Checked="WpSourceMode_Changed"/>
                                 <RadioButton x:Name="WpModeBing" Content="Bing" GroupName="WpSourceMode" Style="{StaticResource ChipStyle}" Padding="6,3" Margin="0,0,4,0" Checked="WpSourceMode_Changed"/>
                                 <RadioButton x:Name="WpModeInsider" Content="Win内测" GroupName="WpSourceMode" Style="{StaticResource ChipStyle}" Padding="6,3" Margin="0,0,4,0" Checked="WpSourceMode_Changed"/>
+                                <RadioButton x:Name="WpModeLocal" Content="本地" GroupName="WpSourceMode" Style="{StaticResource ChipStyle}" Padding="6,3" Margin="0,0,4,0" Checked="WpSourceMode_Changed"/>
                                 <RadioButton x:Name="WpModeFav" Content="★收藏" GroupName="WpSourceMode" Style="{StaticResource ChipStyle}" Padding="6,3" Margin="0,0,4,0" Checked="WpSourceMode_Changed"/>
                                 <RadioButton x:Name="WpModeCatalog" Content="官方包库" GroupName="WpSourceMode" Style="{StaticResource ChipStyle}" Padding="6,3" Margin="0,0,4,0" Checked="WpSourceMode_Changed"/>
                             </WrapPanel>
@@ -493,6 +500,10 @@
                                     <TextBlock Text="下一张" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
+                            <Button Content="＋ 挂本地目录" ToolTip="添加自己的本地壁纸文件夹（也支持作为独立图库来源参与轮换）"
+                                    Style="{StaticResource HeaderBtnStyle}" Click="AddLocalWallpaperFolder_Click" Margin="0,0,5,4"/>
+                            <Button x:Name="ManageLocalDirsBtn" Content="管理目录" ToolTip="查看或移除已挂载的本地壁纸文件夹"
+                                    Style="{StaticResource HeaderBtnStyle}" Click="ManageLocalWallpaperFolders_Click" Margin="0,0,5,4"/>
                             <Button Content="＋ 导入 ZIP/图" ToolTip="导入微软内测邮件附带的壁纸 ZIP 或图片（也可直接拖进此窗口）"
                                     Style="{StaticResource HeaderBtnStyle}" Click="ImportInsider_Click" Margin="0,0,5,4"/>
                             <Button Style="{StaticResource HeaderBtnStyle}" Click="OpenCatalogTab_Click" Margin="0,0,0,4"
@@ -543,7 +554,8 @@
                                  VirtualizingPanel.ScrollUnit="Pixel"
                                  ItemContainerStyle="{StaticResource WallpaperItemStyle}"
                                  ItemTemplate="{StaticResource WallpaperCardTemplate}"
-                                 SelectionChanged="WallpaperListBox_SelectionChanged"/>
+                                 SelectionChanged="WallpaperListBox_SelectionChanged"
+                                 PreviewKeyDown="WallpaperListBox_PreviewKeyDown"/>
 
                         <!-- On-Demand Official Insider / Microsoft Design Catalog -->
                         <ListBox Grid.Row="4" x:Name="InsiderCatalogListBox" Visibility="Collapsed"
@@ -713,6 +725,9 @@
                                         <TextBlock Text="一键重排桌面" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
+                                <Button Content="↩ 撤销上次重排" ToolTip="一键恢复上次「一键重排桌面」之前的图标坐标快照" Style="{StaticResource HeaderBtnStyle}" Click="UndoReorderDesktop_Click" Margin="0,0,6,6"/>
+                                <Button Content="💾 保存桌面快照" ToolTip="记录当前桌面所有图标精确坐标（最多保留6份）" Style="{StaticResource HeaderBtnStyle}" Click="SaveDesktopSnapshot_Click" Margin="0,0,6,6"/>
+                                <Button Content="📂 自动分类规则" ToolTip="按扩展名/关键词自动整理桌面文件（Fences 风格，支持钉为抽屉）" Style="{StaticResource HeaderBtnStyle}" Click="OpenRulesManager_Click" Margin="0,0,6,6"/>
                                 <Button Content="＋ 新建文件夹抽屉" Style="{StaticResource HeaderBtnStyle}" Click="NewFolderBox_Click" Margin="0,0,6,6"/>
                                 <Button Content="打开壁纸目录" Style="{StaticResource HeaderBtnStyle}" Click="OpenWallpapersFolder_Click" Margin="0,0,6,6"/>
                                 <Button Content="打开配置目录" Style="{StaticResource HeaderBtnStyle}" Click="OpenConfigFolder_Click" Margin="0,0,6,6"/>

@@ -27,6 +27,9 @@ public partial class QuickPreviewWindow : Window
 
     private readonly string _filePath;
     private readonly bool _darkTheme;
+    private readonly WallpaperEntry? _wallpaperEntry;
+    private readonly Action<WallpaperEntry>? _onApplyWallpaper;
+    private readonly Action<WallpaperEntry>? _onToggleFavorite;
 
     public QuickPreviewWindow(FileEntry entry, bool darkTheme)
     {
@@ -39,6 +42,81 @@ public partial class QuickPreviewWindow : Window
         FooterPath.Text = $"{entry.FullPath}   ·   空格 / Esc 关闭";
 
         LoadPreview(entry);
+    }
+
+    public QuickPreviewWindow(
+        WallpaperEntry wallpaper,
+        bool darkTheme,
+        Action<WallpaperEntry> onApplyWallpaper,
+        Action<WallpaperEntry> onToggleFavorite)
+    {
+        InitializeComponent();
+        _filePath = wallpaper.FullPath;
+        _darkTheme = darkTheme;
+        _wallpaperEntry = wallpaper;
+        _onApplyWallpaper = onApplyWallpaper;
+        _onToggleFavorite = onToggleFavorite;
+
+        var wa = SystemParameters.WorkArea;
+        Width = Math.Min(980, Math.Max(680, wa.Width * 0.84));
+        Height = Math.Min(660, Math.Max(480, wa.Height * 0.84));
+
+        TitleText.Text = wallpaper.Title;
+        FileIconImg.Source = IconHelper.GetIcon(wallpaper.FullPath, isDirectory: false, targetSize: 24);
+        FileOpenBtn.Visibility = Visibility.Collapsed;
+        WpFavBtn.Visibility = Visibility.Visible;
+        WpApplyBtn.Visibility = Visibility.Visible;
+        WpFavBtn.Content = wallpaper.IsFavorite ? "★ 已收藏" : "☆ 收藏";
+        WpApplyBtn.Content = wallpaper.IsCurrent ? "当前供奉中" : "设为桌面壁纸 (Enter)";
+        WpApplyBtn.IsEnabled = !wallpaper.IsCurrent;
+
+        LoadWallpaperPreview(wallpaper);
+    }
+
+    private void LoadWallpaperPreview(WallpaperEntry wp)
+    {
+        if (!File.Exists(wp.FullPath))
+        {
+            FooterPath.Text = "图片文件不存在：" + wp.FullPath;
+            return;
+        }
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            bmp.DecodePixelWidth = 1920;
+            bmp.UriSource = new Uri(wp.FullPath, UriKind.Absolute);
+            bmp.EndInit();
+            bmp.Freeze();
+            ImagePreview.Source = bmp;
+            ImagePreview.Visibility = Visibility.Visible;
+
+            long sizeBytes = new FileInfo(wp.FullPath).Length;
+            string dims = GetImageDimensions(wp.FullPath);
+            FooterPath.Text = $"{wp.SourceTag}" +
+                              (string.IsNullOrEmpty(dims) ? "" : $"  ·  {dims}") +
+                              $"  ·  {FileEntry.FormatFileSize(sizeBytes)}  ·  {wp.FullPath}  ·  Enter 设为壁纸 / 空格·Esc 关闭";
+        }
+        catch (Exception ex)
+        {
+            FooterPath.Text = "预览加载失败：" + ex.Message;
+        }
+    }
+
+    private static string GetImageDimensions(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var img = System.Drawing.Image.FromStream(fs, useEmbeddedColorManagement: false, validateImageData: false);
+            return $"{img.Width}×{img.Height}";
+        }
+        catch
+        {
+            return string.Empty;
+        }
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -156,14 +234,39 @@ public partial class QuickPreviewWindow : Window
         }
     }
 
+    private void WpFavBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_wallpaperEntry == null) return;
+        _onToggleFavorite?.Invoke(_wallpaperEntry);
+        WpFavBtn.Content = _wallpaperEntry.IsFavorite ? "★ 已收藏" : "☆ 收藏";
+    }
+
+    private void WpApplyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_wallpaperEntry == null) return;
+        _onApplyWallpaper?.Invoke(_wallpaperEntry);
+        Close();
+    }
+
     private void OpenBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_wallpaperEntry != null)
+        {
+            WpApplyBtn_Click(sender, e);
+            return;
+        }
         try
         {
             Process.Start(new ProcessStartInfo { FileName = _filePath, UseShellExecute = true });
         }
         catch { }
         Close();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        ImagePreview.Source = null;
+        base.OnClosed(e);
     }
 
     private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();

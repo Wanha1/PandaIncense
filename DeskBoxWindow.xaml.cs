@@ -136,6 +136,7 @@ public partial class DeskBoxWindow : Window
         LeftEdgeHintBar.ToolTip = $"{config.Title}（悬停或点击展开）";
         ApplyAccentDot();
         BuildSubFilterChips();
+        ApplyViewMode(save: false);
         BuildFileContextMenu();
         BuildHeaderContextMenu();
         SetupCustomFolderWatcher();
@@ -1851,6 +1852,12 @@ public partial class DeskBoxWindow : Window
             }
         };
 
+        var mRename = new MenuItem { Header = "重命名 (F2)" };
+        mRename.Click += (_, _) => PromptRenameSelectedEntry();
+
+        var mNewFolder = new MenuItem { Header = "📁 新建文件夹..." };
+        mNewFolder.Click += (_, _) => PromptCreateSubfolder();
+
         var mProps = new MenuItem { Header = "属性" };
         mProps.Click += (_, _) => { if (FileListBox.SelectedItem is FileEntry fe) NativeDesktopService.ShowProperties(fe.FullPath, _windowHelper.Handle); };
 
@@ -1861,6 +1868,14 @@ public partial class DeskBoxWindow : Window
             if (BoxConfig.Kind == "Folder") RefreshCustomFolderData();
         };
 
+        var mRefresh = new MenuItem { Header = "刷新列表" };
+        mRefresh.Click += (_, _) =>
+        {
+            if (BoxConfig.Kind == "Folder") RefreshCustomFolderData();
+            else _host.RefreshAllDataPublic();
+        };
+
+        bool supportsWrite = BoxConfig.Kind is "Desktop" or "Folder";
         cm.Items.Add(mOpen);
         cm.Items.Add(mPreview);
         cm.Items.Add(mReveal);
@@ -1868,9 +1883,38 @@ public partial class DeskBoxWindow : Window
         cm.Items.Add(mPin);
         cm.Items.Add(mCopyFile);
         cm.Items.Add(mCopyPath);
+        cm.Items.Add(mRename);
+        if (supportsWrite)
+        {
+            cm.Items.Add(mNewFolder);
+        }
         cm.Items.Add(mProps);
         cm.Items.Add(new Separator());
         cm.Items.Add(mDelete);
+        cm.Items.Add(mRefresh);
+
+        cm.Opened += (_, _) =>
+        {
+            bool hasSel = FileListBox.SelectedItem is FileEntry;
+            foreach (var obj in cm.Items)
+            {
+                if (obj is MenuItem mi)
+                {
+                    if (ReferenceEquals(mi, mNewFolder) || ReferenceEquals(mi, mRefresh))
+                    {
+                        mi.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        mi.Visibility = hasSel ? Visibility.Visible : Visibility.Collapsed;
+                    }
+                }
+                else if (obj is Separator sep)
+                {
+                    sep.Visibility = hasSel ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+        };
 
         cm.Closed += (_, _) =>
         {
@@ -1912,13 +1956,76 @@ public partial class DeskBoxWindow : Window
         if (FileListBox.SelectedItem is FileEntry fe) _host.OpenEntryPublic(fe);
     }
 
+    private void ViewModeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        BoxConfig.ViewMode = string.Equals(BoxConfig.ViewMode, "Grid", StringComparison.OrdinalIgnoreCase) ? "List" : "Grid";
+        ApplyViewMode(save: true);
+    }
+
+    private void ApplyViewMode(bool save)
+    {
+        bool isGrid = string.Equals(BoxConfig.ViewMode, "Grid", StringComparison.OrdinalIgnoreCase);
+        if (isGrid)
+        {
+            FileListBox.ItemsPanel = (ItemsPanelTemplate)FindResource("BoxGridItemsPanel");
+            FileListBox.ItemContainerStyle = (Style)FindResource("BoxFileGridItemStyle");
+            FileListBox.ItemTemplate = (DataTemplate)FindResource("BoxFileGridTemplate");
+            ViewModeBtn.Content = "\uE8FD";
+            ViewModeBtn.ToolTip = "当前：缩略图网格视图（点击切回列表视图）";
+        }
+        else
+        {
+            foreach (var fe in _itemsCache) fe.ReleaseGridThumbnail();
+            FileListBox.ItemsPanel = (ItemsPanelTemplate)FindResource("BoxListItemsPanel");
+            FileListBox.ItemContainerStyle = (Style)FindResource("BoxFileItemStyle");
+            FileListBox.ItemTemplate = (DataTemplate)FindResource("BoxFileRowTemplate");
+            ViewModeBtn.Content = "\uF0E2";
+            ViewModeBtn.ToolTip = "当前：列表视图（点击切换缩略图网格视图）";
+        }
+        if (save) _host.SaveConfigDebounced();
+    }
+
+    private void PromptRenameSelectedEntry()
+    {
+        if (FileListBox.SelectedItem is not FileEntry fe) return;
+        if (_host.PromptRenameEntry(fe))
+        {
+            if (BoxConfig.Kind == "Folder") RefreshCustomFolderData();
+            else _host.RefreshAllDataPublic();
+        }
+    }
+
+    private void PromptCreateSubfolder()
+    {
+        string? targetDir = BoxConfig.Kind == "Desktop"
+            ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
+            : BoxConfig.Kind == "Folder" ? BoxConfig.FolderPath : null;
+        if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir)) return;
+
+        if (_host.PromptCreateNewFolderIn(targetDir, out string createdName))
+        {
+            FooterHint.Text = $"已新建文件夹：{createdName}";
+            if (BoxConfig.Kind == "Folder") RefreshCustomFolderData();
+            else _host.RefreshAllDataPublic();
+        }
+    }
+
     private void FileList_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        if (FileListBox.SelectedItem == null) e.Handled = true;
+        if (FileListBox.SelectedItem == null && BoxConfig.Kind is not ("Desktop" or "Folder"))
+        {
+            e.Handled = true;
+        }
     }
 
     private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (e.Key == Key.F2 && !SearchBox.IsFocused && FileListBox.SelectedItem is FileEntry)
+        {
+            PromptRenameSelectedEntry();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
         {
             if (BoxConfig.IsRolledUp) ApplyRollUpState(false, save: false);
@@ -2056,7 +2163,9 @@ public partial class DeskBoxWindow : Window
             (BoxConfig.Kind == "Desktop" || BoxConfig.Kind == "Folder") &&
             e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))
         {
-            e.Effects = System.Windows.DragDropEffects.Copy;
+            bool moveMode = (e.KeyStates & System.Windows.DragDropKeyStates.ShiftKey) != 0;
+            e.Effects = moveMode ? System.Windows.DragDropEffects.Move : System.Windows.DragDropEffects.Copy;
+            FooterHint.Text = moveMode ? "松手移动到此格子" : "松手复制到此格子（按住 Shift 移动）";
             e.Handled = true;
         }
     }
@@ -2064,7 +2173,7 @@ public partial class DeskBoxWindow : Window
     private void FileListBox_Drop(object sender, System.Windows.DragEventArgs e)
     {
         if (_isDraggingFilesOut || !e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) return;
-        if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is not string[] files) return;
+        if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is not string[] items) return;
 
         string? destDir = BoxConfig.Kind == "Desktop"
             ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
@@ -2072,28 +2181,80 @@ public partial class DeskBoxWindow : Window
 
         if (string.IsNullOrWhiteSpace(destDir) || !Directory.Exists(destDir)) return;
 
-        int copied = 0;
-        foreach (var f in files)
+        bool moveMode = (e.KeyStates & System.Windows.DragDropKeyStates.ShiftKey) != 0;
+        int done = 0;
+        foreach (var src in items)
         {
-            if (!File.Exists(f)) continue;
+            if (string.IsNullOrWhiteSpace(src)) continue;
+            bool isFile = File.Exists(src);
+            bool isDir = Directory.Exists(src);
+            if (!isFile && !isDir) continue;
             try
             {
-                var dest = Path.Combine(destDir, Path.GetFileName(f));
-                if (string.Equals(f, dest, StringComparison.OrdinalIgnoreCase)) continue;
-                if (File.Exists(dest))
+                string name = Path.GetFileName(src.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                var dest = Path.Combine(destDir, name);
+                if (string.Equals(Path.GetFullPath(src), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase)) continue;
+
+                if (isFile)
                 {
-                    dest = Path.Combine(destDir, $"{Path.GetFileNameWithoutExtension(f)}_{DateTime.Now:HHmmss}{Path.GetExtension(f)}");
+                    if (File.Exists(dest))
+                    {
+                        dest = Path.Combine(destDir, $"{Path.GetFileNameWithoutExtension(name)}_{DateTime.Now:HHmmss}{Path.GetExtension(name)}");
+                    }
+                    if (moveMode)
+                    {
+                        try { File.Move(src, dest); }
+                        catch
+                        {
+                            File.Copy(src, dest);
+                            File.Delete(src);
+                        }
+                    }
+                    else
+                    {
+                        File.Copy(src, dest);
+                    }
+                    done++;
                 }
-                File.Copy(f, dest);
-                copied++;
+                else if (isDir && !Path.GetFullPath(dest).StartsWith(Path.GetFullPath(src) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (Directory.Exists(dest))
+                    {
+                        dest = Path.Combine(destDir, $"{name}_{DateTime.Now:HHmmss}");
+                    }
+                    if (moveMode)
+                    {
+                        Directory.Move(src, dest);
+                        done++;
+                    }
+                    else
+                    {
+                        CopyDirectoryRecursive(src, dest);
+                        done++;
+                    }
+                }
             }
             catch { }
         }
-        if (copied > 0)
+        if (done > 0)
         {
-            FooterHint.Text = $"已复制 {copied} 个文件到此格子";
+            FooterHint.Text = moveMode ? $"已移动 {done} 项到此格子" : $"已复制 {done} 项到此格子";
             if (BoxConfig.Kind == "Folder") RefreshCustomFolderData();
             else _host.RefreshAllDataPublic();
+        }
+    }
+
+    private static void CopyDirectoryRecursive(string srcDir, string destDir)
+    {
+        Directory.CreateDirectory(destDir);
+        foreach (var file in Directory.EnumerateFiles(srcDir))
+        {
+            File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), overwrite: false);
+        }
+        foreach (var sub in Directory.EnumerateDirectories(srcDir))
+        {
+            CopyDirectoryRecursive(sub, Path.Combine(destDir, Path.GetFileName(sub)));
         }
     }
 

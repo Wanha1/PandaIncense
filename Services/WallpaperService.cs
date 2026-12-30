@@ -856,7 +856,10 @@ public class WallpaperService
         return extracted;
     }
 
-    public List<WallpaperEntry> LoadAllWallpapers(string? currentWallpaperPath, HashSet<string>? favoritePaths = null)
+    public List<WallpaperEntry> LoadAllWallpapers(
+        string? currentWallpaperPath,
+        HashSet<string>? favoritePaths = null,
+        IEnumerable<string>? customFolders = null)
     {
         var list = new List<WallpaperEntry>();
         string curNorm = currentWallpaperPath ?? NativeDesktopService.GetCurrentDesktopWallpaper() ?? "";
@@ -951,6 +954,66 @@ public class WallpaperService
             }
         }
 
+        if (customFolders != null)
+        {
+            var seenLocal = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int localCount = 0;
+            const int maxLocalTotal = 250;
+
+            foreach (var rawDir in customFolders)
+            {
+                if (localCount >= maxLocalTotal) break;
+                if (string.IsNullOrWhiteSpace(rawDir) || !Directory.Exists(rawDir)) continue;
+
+                string folderLabel = Path.GetFileName(rawDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (string.IsNullOrWhiteSpace(folderLabel)) folderLabel = rawDir;
+
+                var dirsToScan = new List<string> { rawDir };
+                try
+                {
+                    foreach (var sub in Directory.EnumerateDirectories(rawDir).Take(20))
+                    {
+                        dirsToScan.Add(sub);
+                    }
+                }
+                catch { }
+
+                foreach (var d in dirsToScan)
+                {
+                    if (localCount >= maxLocalTotal) break;
+                    IEnumerable<string> files;
+                    try { files = Directory.EnumerateFiles(d); }
+                    catch { continue; }
+
+                    foreach (var fp in files)
+                    {
+                        if (localCount >= maxLocalTotal) break;
+                        if (!IsImageFile(fp) || !seenLocal.Add(fp)) continue;
+                        try
+                        {
+                            var fi = new FileInfo(fp);
+                            if (fi.Length < 10_000) continue;
+
+                            list.Add(new WallpaperEntry
+                            {
+                                Id = "local:" + fp,
+                                FullPath = fp,
+                                Title = Path.GetFileNameWithoutExtension(fp),
+                                Subtitle = $"本地目录 · {folderLabel}",
+                                DateLabel = fi.LastWriteTime.ToString("yyyy-MM-dd"),
+                                Source = WallpaperSourceKind.LocalFolder,
+                                SortTime = fi.LastWriteTime,
+                                IsCurrent = IsSameWallpaper(fp, curNorm),
+                                IsFavorite = IsFav(fp)
+                            });
+                            localCount++;
+                        }
+                        catch { }
+                    }
+                }
+            }
+        }
+
         return list.OrderByDescending(w => w.SortTime).ThenBy(w => w.Title).ToList();
     }
 
@@ -960,6 +1023,7 @@ public class WallpaperService
         {
             "Bing" => all.Where(w => w.Source == WallpaperSourceKind.Bing).ToList(),
             "Insider" => all.Where(w => w.Source == WallpaperSourceKind.WindowsInsider).ToList(),
+            "Local" => all.Where(w => w.Source == WallpaperSourceKind.LocalFolder).ToList(),
             "Favorites" => all.Where(w => w.IsFavorite).ToList(),
             _ => all
         };

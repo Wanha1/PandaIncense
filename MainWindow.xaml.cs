@@ -44,6 +44,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _layoutPollTimer;
     private readonly DispatcherTimer _trayAnimTimer;
     private readonly DispatcherTimer _memoryTrimTimer;
+    private readonly DispatcherTimer _autoRuleTimer;
     private readonly bool _isElevated;
     private bool _isSessionLocked;
     private int _trayAnimTickCount;
@@ -61,11 +62,17 @@ public partial class MainWindow : Window
     private LeftAppsWindow? _leftAppsWindow;
     private AboutWindow? _aboutWindow;
     private QuickPreviewWindow? _activePreviewWindow;
+    private QuickSearchWindow? _quickSearchWindow;
+    private RulesManagerWindow? _rulesManagerWindow;
+    private List<AppShortcutEntry> _shortcutsCache = new();
     private readonly List<DeskBoxWindow> _boxWindows = new();
 
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private PandaIncenseIconEngine? _trayIconEngine;
+    private System.Windows.Forms.ToolStripMenuItem? _quickSearchMenuItem;
     private System.Windows.Forms.ToolStripMenuItem? _reorderMenuItem;
+    private System.Windows.Forms.ToolStripMenuItem? _undoReorderMenuItem;
+    private System.Windows.Forms.ToolStripMenuItem? _snapshotsMenuItem;
     private System.Windows.Forms.ToolStripMenuItem? _nativeSplitMenuItem;
     private System.Windows.Forms.ToolStripMenuItem? _showDesktopBoxMenuItem;
     private System.Windows.Forms.ToolStripMenuItem? _dblClickToggleMenuItem;
@@ -172,6 +179,22 @@ public partial class MainWindow : Window
             NativeDesktopService.TrimProcessWorkingSet();
         };
 
+        _autoRuleTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1300) };
+        _autoRuleTimer.Tick += (_, _) =>
+        {
+            _autoRuleTimer.Stop();
+            if (_isExiting || !_config.AutoApplyRulesOnNewDesktopFile || _config.ClassificationRules.Count == 0) return;
+            var (moved, _, _) = DesktopRuleService.ApplyRulesToDesktop(_config.ClassificationRules, dryRun: false);
+            if (moved > 0)
+            {
+                RefreshDesktopData();
+                if (_config.NativeSplitDesktop && !_config.TakeoverNativeDesktop)
+                {
+                    _desktopLayout.ArrangeNewItemsIfAny();
+                }
+            }
+        };
+
         _trayAnimTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1400) };
         _trayAnimTimer.Tick += (_, _) =>
         {
@@ -205,12 +228,25 @@ public partial class MainWindow : Window
         };
 
         _aggregator.RecentChanged += () => Dispatcher.BeginInvoke(RefreshRecentData);
-        _aggregator.DesktopChanged += () => Dispatcher.BeginInvoke(RefreshDesktopData);
+        _aggregator.DesktopChanged += () => Dispatcher.BeginInvoke(() =>
+        {
+            RefreshDesktopData();
+            if (_config.AutoApplyRulesOnNewDesktopFile && _config.ClassificationRules.Count > 0)
+            {
+                _autoRuleTimer.Stop();
+                _autoRuleTimer.Start();
+            }
+        });
         _aggregator.DownloadsChanged += () => Dispatcher.BeginInvoke(RefreshDownloadsData);
-        _aggregator.ShortcutsChanged += () => Dispatcher.BeginInvoke(RefreshLeftShortcuts);
+        _aggregator.ShortcutsChanged += () => Dispatcher.BeginInvoke(() =>
+        {
+            _shortcutsCache.Clear();
+            RefreshLeftShortcuts();
+        });
         _desktopLayout.NewItemDetected += () => Dispatcher.BeginInvoke(ScheduleNewItemArrange);
         _windowHelper.PeekToggleRequested += () => Dispatcher.BeginInvoke(TogglePeekMode);
         _windowHelper.ReorderDesktopRequested += () => Dispatcher.BeginInvoke(ReorderNativeDesktopNow);
+        _windowHelper.QuickSearchRequested += () => Dispatcher.BeginInvoke(ToggleQuickSearchWindow);
         _windowHelper.GracefulExitRequested += () => Dispatcher.BeginInvoke(ExitApp);
         _windowHelper.ExplorerRestarted += () => Dispatcher.BeginInvoke(OnExplorerRestarted);
         _windowHelper.BlankDesktopDoubleClicked += (sx, sy) => Dispatcher.BeginInvoke(() => ToggleCleanScreenMode(sx, sy));
@@ -590,6 +626,10 @@ public partial class MainWindow : Window
         _windowHelper.Attach(showOnAttach: !_config.MultiBoxMode);
         _windowHelper.SetBlankDesktopDoubleClickEnabled(_config.DoubleClickDesktopToggle);
         HotkeyBadge.Text = _windowHelper.ActiveHotkeyLabel;
+        if (_quickSearchMenuItem != null)
+        {
+            _quickSearchMenuItem.Text = $"🔍 灵识全局搜索 ({_windowHelper.SearchHotkeyLabel})";
+        }
         if (_reorderMenuItem != null)
         {
             _reorderMenuItem.Text = $"🕯 敬香重排桌面图标 ({_windowHelper.ReorderHotkeyLabel})";
@@ -1605,6 +1645,7 @@ public partial class MainWindow : Window
         _newItemRetryTimer.Stop();
         _layoutPollTimer.Stop();
         _trayAnimTimer.Stop();
+        _autoRuleTimer.Stop();
         _geometrySaveTimer.Dispose();
         SaveWindowGeometry();
 
@@ -1612,6 +1653,18 @@ public partial class MainWindow : Window
         {
             try { _aboutWindow.Close(); } catch { }
             _aboutWindow = null;
+        }
+
+        if (_quickSearchWindow != null)
+        {
+            try { _quickSearchWindow.Close(); } catch { }
+            _quickSearchWindow = null;
+        }
+
+        if (_rulesManagerWindow != null)
+        {
+            try { _rulesManagerWindow.Close(); } catch { }
+            _rulesManagerWindow = null;
         }
 
         if (_activePreviewWindow != null)
@@ -1741,10 +1794,36 @@ public partial class MainWindow : Window
         };
 
         var menu = new System.Windows.Forms.ContextMenuStrip();
+        _quickSearchMenuItem = new System.Windows.Forms.ToolStripMenuItem($"🔍 灵识全局搜索 ({_windowHelper.SearchHotkeyLabel})");
+        _quickSearchMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(ToggleQuickSearchWindow);
+        menu.Items.Add(_quickSearchMenuItem);
+
         _reorderMenuItem = new System.Windows.Forms.ToolStripMenuItem($"🕯 敬香重排桌面图标 ({_windowHelper.ReorderHotkeyLabel})");
         _reorderMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(ReorderNativeDesktopNow);
         menu.Items.Add(_reorderMenuItem);
 
+        _undoReorderMenuItem = new System.Windows.Forms.ToolStripMenuItem("↩ 撤销上次重排（恢复桌面快照）");
+        _undoReorderMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(UndoReorderDesktopNow);
+        menu.Items.Add(_undoReorderMenuItem);
+
+        _snapshotsMenuItem = new System.Windows.Forms.ToolStripMenuItem("💾 桌面布局快照");
+        _snapshotsMenuItem.DropDownOpening += (_, _) => PopulateSnapshotsSubMenu();
+        menu.Items.Add(_snapshotsMenuItem);
+
+        menu.Opening += (_, _) =>
+        {
+            if (_undoReorderMenuItem != null)
+            {
+                bool canUndo = _desktopLayout.HasUndoSnapshot;
+                _undoReorderMenuItem.Enabled = canUndo;
+                _undoReorderMenuItem.Text = canUndo
+                    ? $"↩ 撤销上次重排 ({_desktopLayout.UndoSnapshotDescription})"
+                    : "↩ 撤销上次重排（暂无快照）";
+            }
+        };
+
+        menu.Items.Add("📂 自动分类规则...", null, (_, _) => Dispatcher.BeginInvoke(OpenRulesManagerWindow));
+        menu.Items.Add("⚡ 按规则整理桌面", null, (_, _) => Dispatcher.BeginInvoke(ApplyDesktopRulesNow));
         menu.Items.Add("☯ 清屏悟道：隐藏 / 显示全部桌面图标", null, (_, _) => Dispatcher.BeginInvoke(ToggleNativeIconsVisibilityFromTray));
         menu.Items.Add($"📜 呼出 / 收起桌面抽屉 ({_windowHelper.ActiveHotkeyLabel})", null, (_, _) => Dispatcher.BeginInvoke(TogglePeekMode));
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
@@ -2017,7 +2096,7 @@ public partial class MainWindow : Window
             $"原生桌面分栏：{(_config.NativeSplitDesktop ? "已开启（左软件↓→ · 右文件↓← · 新文件自动归位）" : "已关闭")}\n" +
             $"内置壁纸引擎：{(_config.WallpaperFeatureEnabled ? $"已启用（{_config.WallpaperSourceMode} / {_config.WallpaperAutoMode}）" : "已关闭（零后台占用）")}\n" +
             $"当前布局：{layoutLabel}（{(_config.MultiBoxMode ? $"{_boxWindows.Count} 个独立抽屉" : "单窗口模式")}）\n" +
-            $"快捷键：重排 {_windowHelper.ReorderHotkeyLabel} · 呼出 {_windowHelper.ActiveHotkeyLabel}\n" +
+            $"快捷键：搜索 {_windowHelper.SearchHotkeyLabel} · 重排 {_windowHelper.ReorderHotkeyLabel} · 呼出 {_windowHelper.ActiveHotkeyLabel}\n" +
             $"企微活跃账号：{_aggregator.ActiveWxWorkAccountLabel}\n" +
             $"运行权限：{(_isElevated ? "管理员 (可能拦截拖拽发企微)" : "标准用户 (正常，拖拽发企微畅通)")}";
     }
@@ -2480,6 +2559,12 @@ public partial class MainWindow : Window
     {
         var cm = new ContextMenu();
 
+        var mPreviewWp = new MenuItem { Header = "🔍 预览高清大图 (Space)" };
+        mPreviewWp.Click += (_, _) =>
+        {
+            if (WallpaperListBox.SelectedItem is WallpaperEntry we) PreviewWallpaperEntry(we);
+        };
+
         var mApply = new MenuItem { Header = "设为桌面壁纸" };
         mApply.Click += (_, _) =>
         {
@@ -2515,6 +2600,7 @@ public partial class MainWindow : Window
             if (WallpaperListBox.SelectedItem is WallpaperEntry we) DeleteWallpaperEntry(we);
         };
 
+        cm.Items.Add(mPreviewWp);
         cm.Items.Add(mApply);
         cm.Items.Add(mFav);
         cm.Items.Add(new Separator());
@@ -2617,6 +2703,15 @@ public partial class MainWindow : Window
         var mCopyDesktop = new MenuItem { Header = "复制到桌面" };
         mCopyDesktop.Click += (_, _) => CopyEntriesToDesktop(GetSelectedEntries(listBox));
 
+        var mRename = new MenuItem { Header = "重命名 (F2)" };
+        mRename.Click += (_, _) =>
+        {
+            if (listBox.SelectedItem is FileEntry fe && PromptRenameEntry(fe))
+            {
+                RefreshAllData();
+            }
+        };
+
         var mProps = new MenuItem { Header = "属性" };
         mProps.Click += (_, _) => { if (listBox.SelectedItem is FileEntry fe) NativeDesktopService.ShowProperties(fe.FullPath, _windowHelper.Handle); };
 
@@ -2631,6 +2726,7 @@ public partial class MainWindow : Window
         cm.Items.Add(mCopyFile);
         cm.Items.Add(mCopyPath);
         cm.Items.Add(mCopyDesktop);
+        cm.Items.Add(mRename);
         cm.Items.Add(mProps);
         cm.Items.Add(new Separator());
         cm.Items.Add(mDelete);
@@ -2909,12 +3005,13 @@ public partial class MainWindow : Window
             {
                 foreach (var w in _wallpaperCache) w.ReleaseThumbnail();
                 var favSet = new HashSet<string>(_config.FavoriteWallpaperPaths, StringComparer.OrdinalIgnoreCase);
-                _wallpaperCache = _wallpapers.LoadAllWallpapers(_config.CurrentWallpaperPath, favSet);
+                _wallpaperCache = _wallpapers.LoadAllWallpapers(_config.CurrentWallpaperPath, favSet, _config.CustomWallpaperFolders);
             }
 
             WpModeFusion.IsChecked = !_isCatalogViewActive && _config.WallpaperSourceMode == "Fusion";
             WpModeBing.IsChecked = !_isCatalogViewActive && _config.WallpaperSourceMode == "Bing";
             WpModeInsider.IsChecked = !_isCatalogViewActive && _config.WallpaperSourceMode == "Insider";
+            WpModeLocal.IsChecked = !_isCatalogViewActive && _config.WallpaperSourceMode == "Local";
             WpModeFav.IsChecked = !_isCatalogViewActive && _config.WallpaperSourceMode == "Favorites";
             WpModeCatalog.IsChecked = _isCatalogViewActive;
 
@@ -2934,7 +3031,10 @@ public partial class MainWindow : Window
 
             int bingCnt = _wallpaperCache.Count(x => x.Source == WallpaperSourceKind.Bing);
             int insCnt = _wallpaperCache.Count(x => x.Source == WallpaperSourceKind.WindowsInsider);
-            WallpaperCountLabel.Text = $"Bing {bingCnt} · 内测 {insCnt}";
+            int locCnt = _wallpaperCache.Count(x => x.Source == WallpaperSourceKind.LocalFolder);
+            WallpaperCountLabel.Text = locCnt > 0
+                ? $"Bing {bingCnt} · 内测 {insCnt} · 本地 {locCnt}"
+                : $"Bing {bingCnt} · 内测 {insCnt}";
 
             if (_isCatalogViewActive)
             {
@@ -3017,7 +3117,7 @@ public partial class MainWindow : Window
 
         bool ephemeralLoad = _wallpaperCache.Count == 0 && WallpaperDrawer.Visibility != Visibility.Visible;
         var favSet = new HashSet<string>(_config.FavoriteWallpaperPaths, StringComparer.OrdinalIgnoreCase);
-        var pool = ephemeralLoad ? _wallpapers.LoadAllWallpapers(_config.CurrentWallpaperPath, favSet) : _wallpaperCache;
+        var pool = ephemeralLoad ? _wallpapers.LoadAllWallpapers(_config.CurrentWallpaperPath, favSet, _config.CustomWallpaperFolders) : _wallpaperCache;
         var next = _wallpapers.PickNextWallpaper(pool, _config.WallpaperSourceMode, _config.CurrentWallpaperPath);
         if (next != null)
         {
@@ -3065,6 +3165,7 @@ public partial class MainWindow : Window
         _isCatalogViewActive = false;
         _config.WallpaperSourceMode = WpModeBing.IsChecked == true ? "Bing"
             : WpModeInsider.IsChecked == true ? "Insider"
+            : WpModeLocal.IsChecked == true ? "Local"
             : WpModeFav.IsChecked == true ? "Favorites"
             : "Fusion";
         AppConfigService.Save(_config);
@@ -3115,10 +3216,13 @@ public partial class MainWindow : Window
             {
                 pack.IsDownloaded = true;
                 pack.NeedsBrowser = false;
-                var all = _wallpapers.LoadAllWallpapers(_config.CurrentWallpaperPath);
+                var all = _wallpapers.LoadAllWallpapers(_config.CurrentWallpaperPath, customFolders: _config.CustomWallpaperFolders);
                 int bingCnt = all.Count(x => x.Source == WallpaperSourceKind.Bing);
                 int insCnt = all.Count(x => x.Source == WallpaperSourceKind.WindowsInsider);
-                WallpaperCountLabel.Text = $"Bing {bingCnt} · 内测 {insCnt}";
+                int locCnt = all.Count(x => x.Source == WallpaperSourceKind.LocalFolder);
+                WallpaperCountLabel.Text = locCnt > 0
+                    ? $"Bing {bingCnt} · 内测 {insCnt} · 本地 {locCnt}"
+                    : $"Bing {bingCnt} · 内测 {insCnt}";
                 foreach (var w in all) w.ReleaseThumbnail();
                 SetStatus($"{pack.Title}：{msg}");
             }
@@ -3213,6 +3317,105 @@ public partial class MainWindow : Window
             try { WallpaperListBox.SelectedItem = null; }
             finally { _isInitializingSettingsUi = false; }
         }
+    }
+
+    private void PreviewWallpaperBtn_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is System.Windows.Controls.Button btn && btn.Tag is WallpaperEntry entry)
+        {
+            PreviewWallpaperEntry(entry);
+        }
+    }
+
+    private void WallpaperListBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Space && WallpaperListBox.SelectedItem is WallpaperEntry entry)
+        {
+            PreviewWallpaperEntry(entry);
+            e.Handled = true;
+        }
+    }
+
+    private void PreviewWallpaperEntry(WallpaperEntry entry)
+    {
+        if (_activePreviewWindow != null && _activePreviewWindow.IsLoaded)
+        {
+            bool same = string.Equals(_activePreviewWindow.PreviewedFilePath, entry.FullPath, StringComparison.OrdinalIgnoreCase);
+            try { _activePreviewWindow.Close(); } catch { }
+            _activePreviewWindow = null;
+            if (same) return;
+        }
+
+        var win = new QuickPreviewWindow(entry, _isDarkTheme, ApplyWallpaperEntry, ToggleWallpaperFavorite);
+        win.Closed += (_, _) => { if (ReferenceEquals(_activePreviewWindow, win)) _activePreviewWindow = null; };
+        _activePreviewWindow = win;
+        win.Show();
+    }
+
+    private void AddLocalWallpaperFolder_Click(object sender, RoutedEventArgs e)
+    {
+        using var dlg = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "选择包含壁纸图片的本地文件夹（将扫描顶层及一级子目录）",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false
+        };
+        if (dlg.ShowDialog() != System.Windows.Forms.DialogResult.OK || string.IsNullOrWhiteSpace(dlg.SelectedPath))
+            return;
+
+        string dir = dlg.SelectedPath;
+        if (!_config.CustomWallpaperFolders.Any(p => string.Equals(p, dir, StringComparison.OrdinalIgnoreCase)))
+        {
+            _config.CustomWallpaperFolders.Add(dir);
+            _config.WallpaperSourceMode = "Local";
+            AppConfigService.Save(_config);
+            RefreshWallpaperGalleryUi(reloadFromDisk: true);
+            SetStatus($"已挂载本地壁纸目录：{dir}");
+        }
+        else
+        {
+            SetStatus("该目录已在本地壁纸库中");
+        }
+    }
+
+    private void ManageLocalWallpaperFolders_Click(object sender, RoutedEventArgs e)
+    {
+        var cm = new ContextMenu();
+        if (_config.CustomWallpaperFolders.Count == 0)
+        {
+            cm.Items.Add(new MenuItem { Header = "尚未挂载本地目录（点「＋ 挂本地目录」添加）", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var dir in _config.CustomWallpaperFolders.ToList())
+            {
+                string captured = dir;
+                var item = new MenuItem { Header = $"移除：{captured}" };
+                item.Click += (_, _) =>
+                {
+                    _config.CustomWallpaperFolders.RemoveAll(p => string.Equals(p, captured, StringComparison.OrdinalIgnoreCase));
+                    AppConfigService.Save(_config);
+                    RefreshWallpaperGalleryUi(reloadFromDisk: true);
+                    SetStatus($"已移除本地壁纸目录：{captured}");
+                };
+                cm.Items.Add(item);
+            }
+            cm.Items.Add(new Separator());
+            var openFirst = new MenuItem { Header = "打开第一个本地目录" };
+            openFirst.Click += (_, _) =>
+            {
+                var d = _config.CustomWallpaperFolders.FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(d) && Directory.Exists(d))
+                {
+                    try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{d}\"") { UseShellExecute = true }); } catch { }
+                }
+            };
+            cm.Items.Add(openFirst);
+        }
+        cm.PlacementTarget = ManageLocalDirsBtn;
+        cm.Placement = PlacementMode.Bottom;
+        cm.IsOpen = true;
     }
 
     private void WallpaperDrawer_PreviewDragOver(object sender, System.Windows.DragEventArgs e)
@@ -3387,6 +3590,452 @@ public partial class MainWindow : Window
     {
         CloseDrawers_Click(sender, e);
         PromptCreateFolderBox();
+    }
+
+    private void UndoReorderDesktop_Click(object sender, RoutedEventArgs e)
+    {
+        CloseDrawers_Click(sender, e);
+        UndoReorderDesktopNow();
+    }
+
+    private void SaveDesktopSnapshot_Click(object sender, RoutedEventArgs e)
+    {
+        CloseDrawers_Click(sender, e);
+        SaveDesktopSnapshotNow();
+    }
+
+    private void OpenRulesManager_Click(object sender, RoutedEventArgs e)
+    {
+        CloseDrawers_Click(sender, e);
+        OpenRulesManagerWindow();
+    }
+
+    // === v3.7.0: Desktop Snapshots & Undo ===
+
+    public void UndoReorderDesktopNow()
+    {
+        if (!NativeDesktopService.IsNativeIconsVisible())
+        {
+            NativeDesktopService.RestoreNativeIcons(force: true);
+            _desktopLayout.NotifyIconsRestored();
+            _isCleanScreenHidden = false;
+            _trayIconEngine?.SetIconsHidden(false);
+            System.Threading.Thread.Sleep(150);
+        }
+        var res = _desktopLayout.UndoLastReorder();
+        SetStatus(res.Message);
+        try
+        {
+            _trayIcon?.ShowBalloonTip(2200, AppInfo.AppName, res.Message,
+                res.Success ? System.Windows.Forms.ToolTipIcon.Info : System.Windows.Forms.ToolTipIcon.Warning);
+        }
+        catch { }
+    }
+
+    public void SaveDesktopSnapshotNow()
+    {
+        var res = _desktopLayout.SaveManualSnapshot();
+        SetStatus(res.Message);
+        try
+        {
+            _trayIcon?.ShowBalloonTip(2200, AppInfo.AppName, res.Message,
+                res.Success ? System.Windows.Forms.ToolTipIcon.Info : System.Windows.Forms.ToolTipIcon.Warning);
+        }
+        catch { }
+    }
+
+    private void PopulateSnapshotsSubMenu()
+    {
+        if (_snapshotsMenuItem == null) return;
+        _snapshotsMenuItem.DropDownItems.Clear();
+
+        var saveItem = new System.Windows.Forms.ToolStripMenuItem("＋ 保存当前桌面布局快照");
+        saveItem.Click += (_, _) => Dispatcher.BeginInvoke(SaveDesktopSnapshotNow);
+        _snapshotsMenuItem.DropDownItems.Add(saveItem);
+
+        var list = _desktopLayout.GetManualSnapshots();
+        if (list.Count == 0)
+        {
+            var empty = new System.Windows.Forms.ToolStripMenuItem("（暂无手动快照）") { Enabled = false };
+            _snapshotsMenuItem.DropDownItems.Add(empty);
+            return;
+        }
+
+        _snapshotsMenuItem.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
+        foreach (var snap in list)
+        {
+            string id = snap.Id;
+            var mi = new System.Windows.Forms.ToolStripMenuItem($"恢复：{snap.DisplayLabel}");
+            mi.Click += (_, _) => Dispatcher.BeginInvoke(() =>
+            {
+                var res = _desktopLayout.RestoreManualSnapshot(id);
+                SetStatus(res.Message);
+                try
+                {
+                    _trayIcon?.ShowBalloonTip(2200, AppInfo.AppName, res.Message,
+                        res.Success ? System.Windows.Forms.ToolTipIcon.Info : System.Windows.Forms.ToolTipIcon.Warning);
+                }
+                catch { }
+            });
+            _snapshotsMenuItem.DropDownItems.Add(mi);
+        }
+
+        _snapshotsMenuItem.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
+        var clearItem = new System.Windows.Forms.ToolStripMenuItem("清空全部手动快照");
+        clearItem.Click += (_, _) => Dispatcher.BeginInvoke(() => _desktopLayout.ClearManualSnapshots());
+        _snapshotsMenuItem.DropDownItems.Add(clearItem);
+    }
+
+    // === v3.7.0: Global Unified Quick Search ===
+
+    public void ToggleQuickSearchWindow()
+    {
+        if (_quickSearchWindow != null && _quickSearchWindow.IsLoaded)
+        {
+            try { _quickSearchWindow.Close(); } catch { }
+            _quickSearchWindow = null;
+            return;
+        }
+
+        if (_shortcutsCache.Count == 0)
+        {
+            _shortcutsCache = _aggregator.LoadDesktopShortcuts(_config.GroupLeftShortcuts, _config.LeftShortcutOrder);
+        }
+
+        var corpus = BuildQuickSearchCorpus();
+        var win = new QuickSearchWindow(
+            corpus,
+            _isDarkTheme,
+            QuickPreviewEntry,
+            OpenEntry,
+            LaunchAppShortcut);
+        win.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_quickSearchWindow, win)) _quickSearchWindow = null;
+        };
+        _quickSearchWindow = win;
+        win.Show();
+    }
+
+    private List<QuickSearchResultItem> BuildQuickSearchCorpus()
+    {
+        var list = new List<QuickSearchResultItem>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static SolidColorBrush MakeBrush(string hex)
+        {
+            var b = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
+            b.Freeze();
+            return b;
+        }
+
+        var appBg = MakeBrush(_isDarkTheme ? "#3306B6D4" : "#1E0284C7");
+        var appFg = MakeBrush(_isDarkTheme ? "#67E8F9" : "#0369A1");
+
+        // 1. Desktop Apps & Shortcuts
+        foreach (var app in _shortcutsCache)
+        {
+            string key = string.IsNullOrWhiteSpace(app.FullPath) ? "sys:" + app.DisplayName : app.FullPath;
+            if (!seen.Add(key)) continue;
+            list.Add(new QuickSearchResultItem
+            {
+                Key = key,
+                Title = app.DisplayName,
+                Subtitle = app.SystemKind == SystemShortcutKind.None ? app.FullPath : "系统快捷入口",
+                BadgeText = app.Category == "游戏" ? "游戏" : "软件",
+                BadgeBg = appBg,
+                BadgeFg = appFg,
+                Icon = app.Icon,
+                Scope = "App",
+                FilePath = app.FullPath,
+                AppEntry = app,
+                SortTime = DateTime.MinValue
+            });
+        }
+
+        void AddFiles(IEnumerable<FileEntry> entries, string scope)
+        {
+            foreach (var fe in entries)
+            {
+                if (string.IsNullOrWhiteSpace(fe.FullPath) || !seen.Add(fe.FullPath)) continue;
+                list.Add(new QuickSearchResultItem
+                {
+                    Key = fe.FullPath,
+                    Title = fe.Name,
+                    Subtitle = $"{fe.PrimaryTimeLabel}  ·  {fe.DirectoryPath}",
+                    BadgeText = fe.IsPinned ? $"★ {fe.SourceTag}" : fe.SourceTag,
+                    BadgeBg = fe.SourceBadgeBg,
+                    BadgeFg = fe.SourceBadgeFg,
+                    Icon = fe.Icon,
+                    Scope = scope,
+                    FilePath = fe.FullPath,
+                    FileEntry = fe,
+                    SortTime = fe.ShowOpenedTime ? fe.OpenedTime : (fe.ModifiedTime > fe.CreatedTime ? fe.ModifiedTime : fe.CreatedTime)
+                });
+            }
+        }
+
+        AddFiles(_recentCache, "Recent");
+        AddFiles(_desktopCache, "Desktop");
+        AddFiles(_downloadsCache, "Downloads");
+
+        // Pinned items that might live outside standard buckets
+        if (_config.PinnedPaths.Count > 0)
+        {
+            var pinned = _aggregator.LoadPinnedEntries(_config.PinnedPaths);
+            AddFiles(pinned, "Recent");
+        }
+
+        return list;
+    }
+
+    private void LaunchAppShortcut(AppShortcutEntry app)
+    {
+        try
+        {
+            if (app.SystemKind == SystemShortcutKind.ThisPC)
+                Process.Start(new ProcessStartInfo("explorer.exe", "shell:MyComputerFolder") { UseShellExecute = true });
+            else if (app.SystemKind == SystemShortcutKind.RecycleBin)
+                Process.Start(new ProcessStartInfo("explorer.exe", "shell:RecycleBinFolder") { UseShellExecute = true });
+            else if (!string.IsNullOrWhiteSpace(app.FullPath))
+                Process.Start(new ProcessStartInfo { FileName = app.FullPath, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            SetStatus("启动失败：" + ex.Message);
+        }
+    }
+
+    // === v3.7.0: Auto-Classification Rules Manager ===
+
+    public void OpenRulesManagerWindow()
+    {
+        if (_rulesManagerWindow != null && _rulesManagerWindow.IsLoaded)
+        {
+            _rulesManagerWindow.Activate();
+            return;
+        }
+
+        var win = new RulesManagerWindow(
+            _config,
+            _isDarkTheme,
+            () => { },
+            PinFolderPathAsDrawer,
+            () =>
+            {
+                RefreshDesktopData();
+                if (_config.NativeSplitDesktop && !_config.TakeoverNativeDesktop)
+                {
+                    _desktopLayout.ArrangeNewItemsIfAny();
+                }
+            });
+        win.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_rulesManagerWindow, win)) _rulesManagerWindow = null;
+        };
+        _rulesManagerWindow = win;
+        win.Show();
+    }
+
+    public void ApplyDesktopRulesNow()
+    {
+        if (_config.ClassificationRules.Count == 0)
+        {
+            OpenRulesManagerWindow();
+            return;
+        }
+        var (moved, perRule, _) = DesktopRuleService.ApplyRulesToDesktop(_config.ClassificationRules, dryRun: false);
+        string msg = moved > 0
+            ? $"按规则整理完成：{moved} 个文件（{string.Join(" · ", perRule.Select(kv => $"{kv.Key} {kv.Value}"))}）"
+            : "当前桌面没有匹配已启用规则的文件";
+        SetStatus(msg);
+        try { _trayIcon?.ShowBalloonTip(2500, AppInfo.AppName, msg, System.Windows.Forms.ToolTipIcon.Info); } catch { }
+        if (moved > 0) RefreshDesktopData();
+    }
+
+    public void PinFolderPathAsDrawer(string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
+        var existing = _config.Boxes.FirstOrDefault(b =>
+            b.Kind == "Folder" && string.Equals(b.FolderPath, folder, StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+        {
+            existing.IsVisible = true;
+            AppConfigService.Save(_config);
+            if (!_config.MultiBoxMode) SetMultiBoxMode(true);
+            else CreateAndShowBoxWindows();
+            return;
+        }
+
+        var wa = GetCurrentWorkAreaDips();
+        int customCount = _config.Boxes.Count(b => b.Kind == "Folder");
+        string title = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrWhiteSpace(title)) title = folder;
+
+        var newCfg = new DeskBoxConfig
+        {
+            Id = "folder_" + Guid.NewGuid().ToString("N")[..8],
+            Title = title,
+            Kind = "Folder",
+            FolderPath = folder,
+            Left = wa.Left + 220 + (customCount % 3) * 380,
+            Top = wa.Top + 60 + (customCount / 3) * 52,
+            Width = 370,
+            Height = 520,
+            IsRolledUp = false,
+            AutoRollUpOnLeave = true,
+            EdgeDockMode = "None",
+            SubFilter = "ALL",
+            IsVisible = true
+        };
+        _config.Boxes.Add(newCfg);
+        AppConfigService.Save(_config);
+
+        if (!_config.MultiBoxMode) SetMultiBoxMode(true);
+        else
+        {
+            var win = new DeskBoxWindow(this, newCfg);
+            _boxWindows.Add(win);
+            win.Show();
+        }
+    }
+
+    // === v3.7.0: Shared Themed Rename & New Folder Dialogs ===
+
+    public bool PromptRenameEntry(FileEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.FullPath) || (!File.Exists(entry.FullPath) && !Directory.Exists(entry.FullPath)))
+            return false;
+
+        string? newName = ShowInputDialog(
+            entry.IsDirectory ? "重命名文件夹" : "重命名文件",
+            entry.Name,
+            selectStemOnly: !entry.IsDirectory);
+        if (string.IsNullOrWhiteSpace(newName) || string.Equals(newName, entry.Name, StringComparison.Ordinal))
+            return false;
+
+        if (newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            SetStatus("重命名失败：文件名包含非法字符");
+            return false;
+        }
+
+        string parentDir = Path.GetDirectoryName(entry.FullPath) ?? "";
+        string destPath = Path.Combine(parentDir, newName);
+        if (File.Exists(destPath) || Directory.Exists(destPath))
+        {
+            SetStatus("重命名失败：目标名称已存在");
+            return false;
+        }
+
+        try
+        {
+            if (entry.IsDirectory) Directory.Move(entry.FullPath, destPath);
+            else File.Move(entry.FullPath, destPath);
+
+            int pinIdx = _config.PinnedPaths.FindIndex(p => p.Equals(entry.FullPath, StringComparison.OrdinalIgnoreCase));
+            if (pinIdx >= 0)
+            {
+                _config.PinnedPaths[pinIdx] = destPath;
+                AppConfigService.Save(_config);
+            }
+            SetStatus($"已重命名为：{newName}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            SetStatus("重命名失败：" + ex.Message);
+            return false;
+        }
+    }
+
+    public bool PromptCreateNewFolderIn(string parentDir, out string createdName)
+    {
+        createdName = string.Empty;
+        if (string.IsNullOrWhiteSpace(parentDir) || !Directory.Exists(parentDir)) return false;
+
+        string defaultName = "新建文件夹";
+        int seq = 2;
+        while (Directory.Exists(Path.Combine(parentDir, defaultName)) && seq < 100)
+        {
+            defaultName = $"新建文件夹 ({seq++})";
+        }
+
+        string? name = ShowInputDialog("新建文件夹", defaultName, selectStemOnly: false);
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            SetStatus("新建失败：文件夹名称包含非法字符");
+            return false;
+        }
+
+        string target = Path.Combine(parentDir, name);
+        try
+        {
+            Directory.CreateDirectory(target);
+            createdName = name;
+            SetStatus($"已新建文件夹：{name}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            SetStatus("新建文件夹失败：" + ex.Message);
+            return false;
+        }
+    }
+
+    private string? ShowInputDialog(string title, string initialValue, bool selectStemOnly)
+    {
+        var res = System.Windows.Application.Current.Resources;
+        var dlg = new Window
+        {
+            Title = title,
+            Width = 350,
+            Height = 152,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            ResizeMode = ResizeMode.NoResize,
+            Topmost = true,
+            ShowInTaskbar = false,
+            Background = res["DrawerBgBrush"] as System.Windows.Media.Brush ?? new SolidColorBrush(System.Windows.Media.Color.FromRgb(12, 17, 30)),
+            Foreground = res["TextPrimaryBrush"] as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.White
+        };
+        var sp = new StackPanel { Margin = new Thickness(14) };
+        var tb = new System.Windows.Controls.TextBox
+        {
+            Text = initialValue,
+            FontSize = 13,
+            Padding = new Thickness(8, 5, 8, 5),
+            Margin = new Thickness(0, 0, 0, 12),
+            Background = res["InputBgBrush"] as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Transparent,
+            Foreground = res["TextPrimaryBrush"] as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.White,
+            BorderBrush = res["InputBorderBrush"] as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Gray,
+            CaretBrush = res["AccentBrush"] as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Cyan
+        };
+        var btns = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
+        var ok = new System.Windows.Controls.Button { Content = "确定", Width = 72, Padding = new Thickness(0, 4, 0, 4), IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
+        var cancel = new System.Windows.Controls.Button { Content = "取消", Width = 72, Padding = new Thickness(0, 4, 0, 4), IsCancel = true };
+        ok.Click += (_, _) => { dlg.DialogResult = true; dlg.Close(); };
+        btns.Children.Add(ok);
+        btns.Children.Add(cancel);
+        sp.Children.Add(tb);
+        sp.Children.Add(btns);
+        dlg.Content = sp;
+        dlg.Loaded += (_, _) =>
+        {
+            tb.Focus();
+            if (selectStemOnly)
+            {
+                int dot = initialValue.LastIndexOf('.');
+                if (dot > 0) tb.Select(0, dot);
+                else tb.SelectAll();
+            }
+            else
+            {
+                tb.SelectAll();
+            }
+        };
+
+        return dlg.ShowDialog() == true ? tb.Text.Trim() : null;
     }
 
     private void PresetTopRollup_Click(object sender, RoutedEventArgs e)
@@ -3682,6 +4331,14 @@ public partial class MainWindow : Window
 
     private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (e.Key == Key.F2 && !SearchBox.IsFocused && WallpaperDrawer.Visibility != Visibility.Visible && SettingsDrawer.Visibility != Visibility.Visible)
+        {
+            var fe = MainListBox.SelectedItem as FileEntry ?? PinnedListBox.SelectedItem as FileEntry;
+            if (fe != null && PromptRenameEntry(fe)) RefreshAllData();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
         {
             if (_config.MultiBoxMode && _isShowingFloatingDrawer)

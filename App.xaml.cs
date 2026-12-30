@@ -119,9 +119,14 @@ public partial class App : System.Windows.Application
             var catalog = await wpSvc.DiscoverOfficialInsiderPacksAsync(forceRefresh: false, cts.Token).ConfigureAwait(false);
             return (b, insLocal, catalog.Count);
         }).GetAwaiter().GetResult();
-        var allWps = wpSvc.LoadAllWallpapers(cfg.CurrentWallpaperPath);
+        var allWps = wpSvc.LoadAllWallpapers(cfg.CurrentWallpaperPath, customFolders: cfg.CustomWallpaperFolders);
         int bingCount = allWps.Count(x => x.Source == WallpaperSourceKind.Bing);
         int insiderCount = allWps.Count(x => x.Source == WallpaperSourceKind.WindowsInsider);
+        int localWpCount = allWps.Count(x => x.Source == WallpaperSourceKind.LocalFolder);
+        using var layoutSvc = new NativeDesktopLayoutService();
+        int presetDryRun = DesktopRuleService.ApplyRulesToDesktop(
+            cfg.ClassificationRules.Count > 0 ? cfg.ClassificationRules : DesktopRuleService.CreateDefaultPresetRules(),
+            dryRun: true).Count;
 
         var screen = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea ?? new System.Drawing.Rectangle(0, 0, 2560, 1528);
         double scale = 1.5;
@@ -162,7 +167,8 @@ public partial class App : System.Windows.Application
         sb.AppendLine($"Desktop: Count={desktop.Count} | Stale>{cfg.ArchiveStaleDays}d={staleCount}");
         sb.AppendLine($"Downloads+WXWork: Count={downloads.Count} (WXWork={downloads.Count(x => x.SourceTag == "企微")}, Downloads={downloads.Count(x => x.SourceTag == "下载")})");
         sb.AppendLine($"LeftApps: Count={shortcuts.Count} | RowsPerCol={rowsPerCol} | ColsNeeded={colsNeeded} | Width={colsNeeded * 88 + 4} DIP ({(colsNeeded * 88 + 4) * scale:F0} px)");
-        sb.AppendLine($"Wallpapers (2-source only): Total={allWps.Count} (Bing={bingCount}, WinInsider={insiderCount}) | Enabled={cfg.WallpaperFeatureEnabled} | Mode={cfg.WallpaperSourceMode}/{cfg.WallpaperAutoMode}");
+        sb.AppendLine($"Wallpapers: Total={allWps.Count} (Bing={bingCount}, WinInsider={insiderCount}, Local={localWpCount}, Folders={cfg.CustomWallpaperFolders.Count}) | Enabled={cfg.WallpaperFeatureEnabled} | Mode={cfg.WallpaperSourceMode}/{cfg.WallpaperAutoMode}");
+        sb.AppendLine($"Snapshots: HasUndo={layoutSvc.HasUndoSnapshot} | ManualCount={layoutSvc.GetManualSnapshots().Count} | RulesCount={cfg.ClassificationRules.Count} | AutoRule={cfg.AutoApplyRulesOnNewDesktopFile} | PresetDryRunMatches={presetDryRun}");
         sb.AppendLine($"  BingSync: {bingSync.Summary}");
         sb.AppendLine($"  InsiderLocalAdded: {localInsAdded} | OnDemandCatalogPacks: {catalogCount}");
         sb.AppendLine($"  BingWallpaperAppRunning: {NativeDesktopService.IsBingWallpaperAppRunning()}");

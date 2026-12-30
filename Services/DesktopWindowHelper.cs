@@ -28,13 +28,16 @@ public class DesktopWindowHelper : IDisposable
     private const int WM_WINDOWPOSCHANGING = 0x0046;
     private const int HOTKEY_ID = 0x5742; // "WB"
     private const int REORDER_HOTKEY_ID = 0x5743; // "WC"
+    private const int SEARCH_HOTKEY_ID = 0x5744; // "WS"
 
     private const uint MOD_ALT = 0x0001;
     private const uint MOD_CONTROL = 0x0002;
     private const uint MOD_SHIFT = 0x0004;
     private const uint MOD_NOREPEAT = 0x4000;
     private const uint VK_OEM_3 = 0xC0; // ~ / `
+    private const uint VK_SPACE = 0x20;
     private const uint VK_D = 0x44;
+    private const uint VK_F = 0x46;
     private const uint VK_R = 0x52;
 
     private const uint SWP_NOSIZE = 0x0001;
@@ -163,6 +166,7 @@ public class DesktopWindowHelper : IDisposable
     private IntPtr _hwnd;
     private bool _hotkeyRegistered;
     private bool _reorderHotkeyRegistered;
+    private bool _searchHotkeyRegistered;
 
     private bool _blankDblClickEnabled;
     private bool _isSessionLocked;
@@ -182,9 +186,11 @@ public class DesktopWindowHelper : IDisposable
     public bool IsPeeking { get; private set; }
     public string ActiveHotkeyLabel { get; private set; } = "Alt + ~";
     public string ReorderHotkeyLabel { get; private set; } = "Ctrl + Alt + R";
+    public string SearchHotkeyLabel { get; private set; } = "Alt + Space";
 
     public event Action? PeekToggleRequested;
     public event Action? ReorderDesktopRequested;
+    public event Action? QuickSearchRequested;
     public event Action? GracefulExitRequested;
     public event Action? ExplorerRestarted;
     public event Action<int, int>? BlankDesktopDoubleClicked;
@@ -260,6 +266,21 @@ public class DesktopWindowHelper : IDisposable
             else
             {
                 ReorderHotkeyLabel = "托盘菜单";
+            }
+
+            if (RegisterHotKey(_hwnd, SEARCH_HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE))
+            {
+                _searchHotkeyRegistered = true;
+                SearchHotkeyLabel = "Alt + Space";
+            }
+            else if (RegisterHotKey(_hwnd, SEARCH_HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F))
+            {
+                _searchHotkeyRegistered = true;
+                SearchHotkeyLabel = "Ctrl + Alt + F";
+            }
+            else
+            {
+                SearchHotkeyLabel = "托盘呼出";
             }
         }
 
@@ -514,6 +535,12 @@ public class DesktopWindowHelper : IDisposable
                 handled = true;
                 return IntPtr.Zero;
             }
+            if (hkId == SEARCH_HOTKEY_ID)
+            {
+                QuickSearchRequested?.Invoke();
+                handled = true;
+                return IntPtr.Zero;
+            }
         }
 
         if (_registerHotkey && PeekBroadcastMsg != 0 && (uint)msg == PeekBroadcastMsg)
@@ -567,6 +594,11 @@ public class DesktopWindowHelper : IDisposable
         {
             UnregisterHotKey(_hwnd, REORDER_HOTKEY_ID);
             _reorderHotkeyRegistered = false;
+        }
+        if (_searchHotkeyRegistered && _hwnd != IntPtr.Zero)
+        {
+            UnregisterHotKey(_hwnd, SEARCH_HOTKEY_ID);
+            _searchHotkeyRegistered = false;
         }
         _source?.RemoveHook(WndProc);
         _source = null;

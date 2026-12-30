@@ -13,14 +13,12 @@ public enum TrayVisualMode
 }
 
 /// <summary>
-/// Pre-rendered zero-leak dynamic tray icon engine (v3.5.0 Cyber Taoism × Guochao):
-/// - Composites directly onto the embedded HiDPI Cyber-Taoist PandaSanqing_256.png artwork
-///   so exe icon, About badge, and taskbar tray icon are 100% visually unified.
-/// - Supersampled 128x128 -> 32x32 HighQualityBicubic for razor-sharp HiDPI taskbar rendering.
-/// - 6 calm worship frames: breathing cinnabar-gold incense embers + drifting cyber-jade spirit glow
-/// - 4 reorder-burst frames: radiant gilded-gold & cyber-jade Bagua rim burst
-/// - 1 quiet hidden-icons frame: dimmed obsidian-indigo tint with serene cyber-jade indicator dot
-/// All HICONs are cloned and destroyed once at startup; runtime ticking allocates zero GDI handles.
+/// Pre-rendered zero-leak optical-small dynamic tray icon engine (v3.7.0 国潮朱砂印章底):
+/// - Dedicated high-contrast silhouette designed specifically for 16/24/32px Win11 taskbar & tray readability:
+///   vivid cinnabar-red rounded seal + bright gilded-gold inner border + bold pure-white panda head + 3 glowing gold incense sticks.
+/// - Supersampled 128x128 -> 32x32 HighQualityBicubic for razor-sharp HiDPI rendering on both light and dark taskbars.
+/// - Large app surfaces (AboutWindow, Settings, Explorer 48-256px) continue to use the rich Cyber-Taoist illustration.
+/// - All HICONs are cloned and destroyed once at startup; runtime ticking allocates zero GDI handles.
 /// </summary>
 public sealed class PandaIncenseIconEngine : IDisposable
 {
@@ -39,21 +37,19 @@ public sealed class PandaIncenseIconEngine : IDisposable
 
     public PandaIncenseIconEngine()
     {
-        using var baseArt = LoadEmbeddedBaseArtwork();
-
         _normalFrames = new Icon[6];
         for (int i = 0; i < _normalFrames.Length; i++)
         {
-            _normalFrames[i] = RenderTrayIcon(baseArt, frameIndex: i, totalFrames: _normalFrames.Length, mode: TrayVisualMode.NormalWorship);
+            _normalFrames[i] = RenderTrayIcon(frameIndex: i, totalFrames: _normalFrames.Length, mode: TrayVisualMode.NormalWorship);
         }
 
         _burstFrames = new Icon[4];
         for (int i = 0; i < _burstFrames.Length; i++)
         {
-            _burstFrames[i] = RenderTrayIcon(baseArt, frameIndex: i, totalFrames: _burstFrames.Length, mode: TrayVisualMode.ReorderBurst);
+            _burstFrames[i] = RenderTrayIcon(frameIndex: i, totalFrames: _burstFrames.Length, mode: TrayVisualMode.ReorderBurst);
         }
 
-        _hiddenFrame = RenderTrayIcon(baseArt, frameIndex: 0, totalFrames: 1, mode: TrayVisualMode.IconsHiddenQuiet);
+        _hiddenFrame = RenderTrayIcon(frameIndex: 0, totalFrames: 1, mode: TrayVisualMode.IconsHiddenQuiet);
     }
 
     public Icon CurrentIcon
@@ -107,24 +103,15 @@ public sealed class PandaIncenseIconEngine : IDisposable
         return _normalFrames[_frameIndex];
     }
 
-    private static Bitmap? LoadEmbeddedBaseArtwork()
-    {
-        try
-        {
-            var uri = new Uri("pack://application:,,,/Assets/PandaSanqing_256.png", UriKind.Absolute);
-            var sri = System.Windows.Application.GetResourceStream(uri);
-            if (sri?.Stream != null)
-            {
-                using var stream = sri.Stream;
-                using var loaded = new Bitmap(stream);
-                return new Bitmap(loaded);
-            }
-        }
-        catch { }
-        return null;
-    }
-
-    private static Icon RenderTrayIcon(Bitmap? baseArt, int frameIndex, int totalFrames, TrayVisualMode mode)
+    /// <summary>
+    /// Renders the high-contrast "国潮朱砂印章底" optical-small icon at any target size (16, 24, 32, etc.).
+    /// Shared design with the 16/24/32px frames embedded inside Assets\PandaSanqing.ico.
+    /// </summary>
+    public static Bitmap RenderOpticalSmallBitmap(
+        int outputSize,
+        int frameIndex = 0,
+        int totalFrames = 6,
+        TrayVisualMode mode = TrayVisualMode.NormalWorship)
     {
         using var master = new Bitmap(128, 128, PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(master))
@@ -138,108 +125,177 @@ public sealed class PandaIncenseIconEngine : IDisposable
             double phase = totalFrames > 0 ? (frameIndex / (double)totalFrames) * Math.PI * 2.0 : 0.0;
             bool isHidden = mode == TrayVisualMode.IconsHiddenQuiet;
             bool isBurst = mode == TrayVisualMode.ReorderBurst;
-            float pulse = isHidden ? 0.0f : (isBurst ? 1.0f : (float)(0.55 + 0.45 * Math.Sin(phase)));
+            float pulse = isHidden ? 0.0f : (isBurst ? 1.0f : (float)(0.62 + 0.38 * Math.Sin(phase)));
 
-            var outerRect = new RectangleF(3, 3, 122, 122);
-            using var squircle = RoundedRect(outerRect, 26f);
+            var sealRect = new RectangleF(4f, 4f, 120f, 120f);
+            using var squircle = RoundedRect(sealRect, 26f);
 
-            if (baseArt != null)
+            // 1. Seal background: vivid cinnabar-red (Normal/Burst) or deep obsidian-slate (Quiet/Hidden)
+            if (isHidden)
             {
-                if (isHidden)
-                {
-                    // Calm dimmed midnight-slate matrix when desktop icons are hidden
-                    var cm = new ColorMatrix(new[]
-                    {
-                        new[] { 0.34f, 0.34f, 0.42f, 0f, 0f },
-                        new[] { 0.34f, 0.36f, 0.44f, 0f, 0f },
-                        new[] { 0.38f, 0.42f, 0.56f, 0f, 0f },
-                        new[] { 0f,    0f,    0f,    0.94f, 0f },
-                        new[] { -0.06f, -0.04f, 0.03f, 0f, 1f }
-                    });
-                    using var ia = new ImageAttributes();
-                    ia.SetColorMatrix(cm);
-                    g.DrawImage(baseArt, new Rectangle(2, 2, 124, 124), 0, 0, baseArt.Width, baseArt.Height, GraphicsUnit.Pixel, ia);
-                }
-                else
-                {
-                    g.DrawImage(baseArt, 2, 2, 124, 124);
-                }
+                using var bgBrush = new LinearGradientBrush(
+                    new PointF(0, 0), new PointF(128, 128),
+                    Color.FromArgb(255, 30, 41, 59),
+                    Color.FromArgb(255, 11, 18, 32));
+                g.FillPath(bgBrush, squircle);
             }
             else
             {
-                // Fallback Cyber-Taoist squircle if resource stream unavailable
                 using var bgBrush = new LinearGradientBrush(
-                    new PointF(0, 0), new PointF(128, 128),
-                    Color.FromArgb(255, 11, 18, 34),
-                    Color.FromArgb(255, 22, 34, 58));
+                    new PointF(4, 4), new PointF(124, 124),
+                    isBurst ? Color.FromArgb(255, 244, 63, 94) : Color.FromArgb(255, 239, 35, 60),
+                    isBurst ? Color.FromArgb(255, 185, 28, 28) : Color.FromArgb(255, 153, 27, 27));
                 g.FillPath(bgBrush, squircle);
+
+                // Subtle top-left gloss on the cinnabar seal for crisp jewel-like depth
+                using var topGloss = new LinearGradientBrush(
+                    new PointF(0, 4), new PointF(0, 56),
+                    Color.FromArgb(62, 255, 255, 255),
+                    Color.FromArgb(0, 255, 255, 255));
+                using var glossClip = RoundedRect(new RectangleF(6f, 6f, 116f, 52f), 22f);
+                g.FillPath(topGloss, glossClip);
             }
 
-            if (!isHidden)
+            // 2. Crisp high-contrast border (pops unmistakably on BOTH light & dark Win11 taskbars)
+            Color borderColor = isHidden
+                ? Color.FromArgb(255, 56, 189, 248)
+                : isBurst
+                    ? (frameIndex % 2 == 0 ? Color.FromArgb(255, 253, 224, 71) : Color.FromArgb(255, 34, 211, 238))
+                    : Color.FromArgb(255, 253, 224, 71);
+            using (var borderPen = new Pen(borderColor, isBurst ? 7.0f : 5.5f))
             {
-                // 3 breathing cinnabar-gold incense ember tips aligned to PandaSanqing_256.png (128px space)
-                float[] tipX = { 56.5f, 64.0f, 71.5f };
-                float[] tipY = { 78.5f, 75.5f, 78.5f };
+                g.DrawPath(borderPen, squircle);
+            }
 
-                // Subtle rising cyber-jade spirit shimmer on Three Pure Ones top halo
-                using (var haloPath = new GraphicsPath())
-                {
-                    haloPath.AddEllipse(34, 16, 60, 44);
-                    using var pgb = new PathGradientBrush(haloPath)
-                    {
-                        CenterColor = Color.FromArgb((int)((isBurst ? 115 : 52) * pulse), 34, 211, 238),
-                        SurroundColors = new[] { Color.FromArgb(0, 34, 211, 238) }
-                    };
-                    g.FillPath(pgb, haloPath);
-                }
+            // 3. Bold pure-white panda head silhouette + jet-black ears (occupies ~72% of seal)
+            using (var inkBrush = new SolidBrush(Color.FromArgb(255, 15, 23, 42)))
+            {
+                // Left & right round ears
+                g.FillEllipse(inkBrush, 17f, 13f, 30f, 30f);
+                g.FillEllipse(inkBrush, 81f, 13f, 30f, 30f);
+            }
 
-                // Glowing incense embers (pulse gently in worship, flare bright during ReorderBurst)
-                for (int i = 0; i < 3; i++)
-                {
-                    float rOuter = (isBurst ? 9.5f : 6.2f) * (0.78f + 0.30f * pulse);
-                    using (var halo = new SolidBrush(Color.FromArgb((int)(145 * pulse), 255, 140, 36)))
-                        g.FillEllipse(halo, tipX[i] - rOuter, tipY[i] - rOuter, rOuter * 2f, rOuter * 2f);
+            // Slight dark rim behind white head to keep contrast surgical
+            var faceRect = new RectangleF(20f, 23f, 88f, 70f);
+            using (var whiteBrush = new SolidBrush(Color.FromArgb(255, 255, 255, 255)))
+            using (var outlinePen = new Pen(Color.FromArgb(255, 17, 24, 39), 4.0f))
+            {
+                g.FillEllipse(whiteBrush, faceRect);
+                g.DrawEllipse(outlinePen, faceRect);
+            }
 
-                    float rMid = isBurst ? 4.4f : 3.2f;
-                    using (var ember = new SolidBrush(Color.FromArgb(235, 255, 68, 42)))
-                        g.FillEllipse(ember, tipX[i] - rMid, tipY[i] - rMid, rMid * 2f, rMid * 2f);
-
-                    using (var core = new SolidBrush(Color.FromArgb(255, 255, 248, 200)))
-                        g.FillEllipse(core, tipX[i] - 1.5f, tipY[i] - 1.5f, 3.0f, 3.0f);
-                }
-
-                // Subtle animated cyber-jade wisp drift above outer tips
-                float drift = (float)(Math.Sin(phase) * 3.5);
-                using var wispPen = new Pen(Color.FromArgb((int)(110 * pulse), 34, 211, 238), isBurst ? 4.2f : 3.0f)
+            // 4. Eyes & Nose
+            if (isHidden)
+            {
+                // Calm meditating closed eyes
+                using var eyePen = new Pen(Color.FromArgb(255, 15, 23, 42), 7.0f)
                 {
                     StartCap = LineCap.Round,
                     EndCap = LineCap.Round
                 };
-                g.DrawBezier(wispPen, 48f, 70f, 38f + drift, 61f, 34f - drift, 53f, 29f, 44f);
-                g.DrawBezier(wispPen, 80f, 70f, 90f - drift, 61f, 94f + drift, 53f, 99f, 44f);
-
-                if (isBurst)
+                g.DrawArc(eyePen, 34f, 44f, 20f, 16f, 15f, 150f);
+                g.DrawArc(eyePen, 74f, 44f, 20f, 16f, 15f, 150f);
+            }
+            else
+            {
+                // Bold slanted panda eye patches
+                using (var patchBrush = new SolidBrush(Color.FromArgb(255, 15, 23, 42)))
                 {
-                    // Radiant Sanqing gold-cyan neon rim during One-Click Reorder
-                    using var burstRim = new Pen(
-                        frameIndex % 2 == 0
-                            ? Color.FromArgb(250, 245, 196, 81)
-                            : Color.FromArgb(250, 34, 211, 238),
-                        6.5f);
-                    g.DrawPath(burstRim, squircle);
+                    var st = g.Save();
+                    g.TranslateTransform(44f, 52f);
+                    g.RotateTransform(-18f);
+                    g.FillEllipse(patchBrush, -13f, -10.5f, 26f, 21f);
+                    g.Restore(st);
+
+                    st = g.Save();
+                    g.TranslateTransform(84f, 52f);
+                    g.RotateTransform(18f);
+                    g.FillEllipse(patchBrush, -13f, -10.5f, 26f, 21f);
+                    g.Restore(st);
+                }
+
+                // Bright white eye highlights (friendly, alive, prevents skull look at 16px)
+                using var glintBrush = new SolidBrush(Color.FromArgb(255, 255, 255, 255));
+                g.FillEllipse(glintBrush, 41.5f, 46.5f, 7.5f, 7.5f);
+                g.FillEllipse(glintBrush, 80.5f, 46.5f, 7.5f, 7.5f);
+            }
+
+            // Bold centered nose
+            using (var noseBrush = new SolidBrush(Color.FromArgb(255, 15, 23, 42)))
+            {
+                g.FillEllipse(noseBrush, 56f, 61f, 16f, 10.5f);
+            }
+
+            // 5. Three bold gilded-gold incense sticks (|||) or quiet cyan dot
+            if (!isHidden)
+            {
+                float drift = (float)(Math.Sin(phase) * 3.0);
+
+                // Subtle rising cyan spirit smoke wisps flanking the upper ears (stay clear of eyes)
+                using (var smokePen = new Pen(Color.FromArgb((int)((isBurst ? 225 : 175) * pulse), 103, 232, 249), isBurst ? 5.2f : 4.2f)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round
+                })
+                {
+                    g.DrawBezier(smokePen, 26f, 77f, 16f + drift, 67f, 18f - drift, 56f, 14f, 46f);
+                    g.DrawBezier(smokePen, 102f, 77f, 112f - drift, 67f, 110f + drift, 56f, 114f, 46f);
+                }
+
+                float[] stickX = { 44f, 64f, 84f };
+                float[] tipY = { 79f, 73f, 79f };
+                const float bottomY = 117f;
+
+                // Dark espresso backing shadow makes bright gold sticks pop over the white chin
+                using (var shadowPen = new Pen(Color.FromArgb(230, 69, 26, 3), 11.5f)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round
+                })
+                {
+                    for (int i = 0; i < 3; i++)
+                    {
+                        g.DrawLine(shadowPen, stickX[i], tipY[i] + 3f, stickX[i], bottomY);
+                    }
+                }
+
+                // Bright gilded-gold incense shafts
+                using (var goldPen = new Pen(Color.FromArgb(255, 253, 224, 71), 6.8f)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round
+                })
+                {
+                    for (int i = 0; i < 3; i++)
+                    {
+                        g.DrawLine(goldPen, stickX[i], tipY[i] + 3f, stickX[i], bottomY);
+                    }
+                }
+
+                // Glowing incense ember tips
+                for (int i = 0; i < 3; i++)
+                {
+                    float rHalo = (isBurst ? 11.5f : 9.0f) * (0.85f + 0.22f * pulse);
+                    using (var halo = new SolidBrush(Color.FromArgb((int)(195 * pulse), 251, 146, 60)))
+                        g.FillEllipse(halo, stickX[i] - rHalo, tipY[i] - rHalo, rHalo * 2f, rHalo * 2f);
+
+                    float rCore = isBurst ? 5.6f : 4.8f;
+                    using (var ember = new SolidBrush(Color.FromArgb(255, 255, 251, 235)))
+                        g.FillEllipse(ember, stickX[i] - rCore, tipY[i] - rCore, rCore * 2f, rCore * 2f);
                 }
             }
             else
             {
-                // Clean cyber-jade "Quiet / Icons Hidden" badge dot at bottom-right
-                using var ringBrush = new SolidBrush(Color.FromArgb(245, 10, 15, 28));
+                // Quiet cyan badge dot indicating desktop icons are hidden
+                using var ringBrush = new SolidBrush(Color.FromArgb(255, 11, 18, 32));
                 using var dotBrush = new SolidBrush(Color.FromArgb(255, 34, 211, 238));
-                g.FillEllipse(ringBrush, 84, 84, 38, 38);
-                g.FillEllipse(dotBrush, 91, 91, 24, 24);
+                g.FillEllipse(ringBrush, 80f, 80f, 44f, 44f);
+                g.FillEllipse(dotBrush, 89f, 89f, 26f, 26f);
             }
         }
 
-        using var finalBmp = new Bitmap(32, 32, PixelFormat.Format32bppArgb);
+        int sz = Math.Max(16, outputSize);
+        var finalBmp = new Bitmap(sz, sz, PixelFormat.Format32bppArgb);
         using (var g2 = Graphics.FromImage(finalBmp))
         {
             g2.SmoothingMode = SmoothingMode.HighQuality;
@@ -247,9 +303,14 @@ public sealed class PandaIncenseIconEngine : IDisposable
             g2.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g2.CompositingQuality = CompositingQuality.HighQuality;
             g2.Clear(Color.Transparent);
-            g2.DrawImage(master, 0, 0, 32, 32);
+            g2.DrawImage(master, 0, 0, sz, sz);
         }
+        return finalBmp;
+    }
 
+    private static Icon RenderTrayIcon(int frameIndex, int totalFrames, TrayVisualMode mode)
+    {
+        using var finalBmp = RenderOpticalSmallBitmap(32, frameIndex, totalFrames, mode);
         IntPtr hIcon = finalBmp.GetHicon();
         try
         {

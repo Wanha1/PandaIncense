@@ -99,7 +99,9 @@
                         <TextBlock x:Name="TitleText" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="500" VerticalAlignment="Center"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Content="默认程序打开 (Enter)" Click="OpenBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewPrimaryBtn}"/>
+                        <Button x:Name="WpFavBtn" Visibility="Collapsed" Content="☆ 收藏" Click="WpFavBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.5"/>
+                        <Button x:Name="WpApplyBtn" Visibility="Collapsed" Content="设为桌面壁纸 (Enter)" Click="WpApplyBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewPrimaryBtn}"/>
+                        <Button x:Name="FileOpenBtn" Content="默认程序打开 (Enter)" Click="OpenBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewPrimaryBtn}"/>
                         <Button Content="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Click="CloseBtn_Click" Style="{StaticResource PreviewCloseBtn}"/>
                     </StackPanel>
                 </Grid>

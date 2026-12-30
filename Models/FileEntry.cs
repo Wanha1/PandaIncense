@@ -16,7 +16,12 @@ public class FileEntry : INotifyPropertyChanged
 {
     public static bool UseDarkPalette { get; set; }
 
+    private static readonly HashSet<string> GridThumbExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".png", ".jpg", ".jpeg", ".webp", ".bmp" };
+
     private bool _isPinned;
+    private ImageSource? _gridThumbnail;
+    private int _gridThumbLoading;
 
     public string FullPath { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
@@ -34,6 +39,65 @@ public class FileEntry : INotifyPropertyChanged
     public bool IsEdited => EditStatus != FileEditStatus.ViewOnly;
     public bool ShowOpenedTime { get; set; }
     public ImageSource? Icon { get; set; }
+
+    public ImageSource? GridThumbnail
+    {
+        get
+        {
+            if (_gridThumbnail != null) return _gridThumbnail;
+            if (!IsDirectory && !string.IsNullOrWhiteSpace(FullPath) && GridThumbExts.Contains(Extension))
+            {
+                if (System.Threading.Interlocked.CompareExchange(ref _gridThumbLoading, 1, 0) == 0)
+                {
+                    string path = FullPath;
+                    _ = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        var loaded = TryLoadSmallThumb(path);
+                        if (loaded != null && System.Threading.Volatile.Read(ref _gridThumbLoading) == 1)
+                        {
+                            _gridThumbnail = loaded;
+                            var disp = System.Windows.Application.Current?.Dispatcher;
+                            if (disp != null && !disp.HasShutdownStarted)
+                                disp.BeginInvoke(() => OnPropertyChanged(nameof(GridThumbnail)));
+                        }
+                    });
+                }
+                return Icon;
+            }
+            return Services.IconHelper.GetIcon(FullPath, IsDirectory, targetSize: 48) ?? Icon;
+        }
+    }
+
+    public void ReleaseGridThumbnail()
+    {
+        System.Threading.Interlocked.Exchange(ref _gridThumbLoading, 0);
+        if (_gridThumbnail != null)
+        {
+            _gridThumbnail = null;
+            OnPropertyChanged(nameof(GridThumbnail));
+        }
+    }
+
+    private static ImageSource? TryLoadSmallThumb(string path)
+    {
+        try
+        {
+            if (!System.IO.File.Exists(path)) return null;
+            var bmp = new System.Windows.Media.Imaging.BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            bmp.CreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile;
+            bmp.DecodePixelWidth = 96;
+            bmp.UriSource = new Uri(path, UriKind.Absolute);
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     public bool IsPinned
     {

@@ -26,6 +26,8 @@ public class DeskBoxConfig
     public string EdgeDockMode { get; set; } = "None";
 
     public string SubFilter { get; set; } = "ALL";
+    /// <summary>List | Grid</summary>
+    public string ViewMode { get; set; } = "List";
     public bool IsVisible { get; set; } = true;
 
     public string AccentHex => Kind switch

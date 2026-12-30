@@ -10,7 +10,8 @@ namespace DeskWorkbench.Models;
 public enum WallpaperSourceKind
 {
     Bing = 0,
-    WindowsInsider = 1
+    WindowsInsider = 1,
+    LocalFolder = 2
 }
 
 public class WallpaperEntry : INotifyPropertyChanged
@@ -28,9 +29,24 @@ public class WallpaperEntry : INotifyPropertyChanged
     public WallpaperSourceKind Source { get; set; }
     public DateTime SortTime { get; set; }
 
-    public string SourceTag => Source == WallpaperSourceKind.Bing ? "Bing 每日" : "Win 内测";
-    public string SourceBadgeBg => Source == WallpaperSourceKind.Bing ? "#2806B6D4" : "#2CF5C451";
-    public string SourceBadgeFg => Source == WallpaperSourceKind.Bing ? "#22D3EE" : "#F5C451";
+    public string SourceTag => Source switch
+    {
+        WallpaperSourceKind.Bing => "Bing 每日",
+        WallpaperSourceKind.WindowsInsider => "Win 内测",
+        _ => "本地图库"
+    };
+    public string SourceBadgeBg => Source switch
+    {
+        WallpaperSourceKind.Bing => "#2806B6D4",
+        WallpaperSourceKind.WindowsInsider => "#2CF5C451",
+        _ => "#2CA855F7"
+    };
+    public string SourceBadgeFg => Source switch
+    {
+        WallpaperSourceKind.Bing => "#22D3EE",
+        WallpaperSourceKind.WindowsInsider => "#F5C451",
+        _ => "#C084FC"
+    };
 
     public bool IsCurrent
     {

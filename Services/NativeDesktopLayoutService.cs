@@ -1,8 +1,32 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 
 namespace DeskWorkbench.Services;
+
+public sealed class DesktopIconCoord
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+}
+
+public sealed class DesktopLayoutSnapshot
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public DateTime CreatedUtc { get; set; }
+    public int ItemCount { get; set; }
+    public Dictionary<string, DesktopIconCoord> Positions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public string DisplayLabel => $"{Name} ({CreatedUtc.ToLocalTime():MM-dd HH:mm} · {ItemCount}项)";
+}
+
+public sealed class DesktopSnapshotStore
+{
+    public DesktopLayoutSnapshot? AutoPreReorder { get; set; }
+    public List<DesktopLayoutSnapshot> ManualSnapshots { get; set; } = new();
+}
 
 /// <summary>
 /// Intelligent Native Desktop Layout Engine (v3.3.0):
@@ -237,9 +261,42 @@ public sealed class NativeDesktopLayoutService : IDisposable
     private readonly object _knownLock = new();
     private readonly HashSet<string> _knownItems = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<FileSystemWatcher> _watchers = new();
+    private readonly string _snapshotsPath = Path.Combine(AppConfigService.ConfigDir, "desktop_snapshots.json");
+    private readonly object _snapshotLock = new();
+    private DesktopSnapshotStore _snapshotStore = new();
     private bool _snapshotInitialized;
     private int _lastObservedItemCount = -1;
     private DateTime _ignoreZeroCoordUntilUtc = DateTime.MinValue;
+
+    public bool HasUndoSnapshot
+    {
+        get
+        {
+            lock (_snapshotLock)
+                return _snapshotStore.AutoPreReorder != null && _snapshotStore.AutoPreReorder.Positions.Count > 0;
+        }
+    }
+
+    public string UndoSnapshotDescription
+    {
+        get
+        {
+            lock (_snapshotLock)
+            {
+                var s = _snapshotStore.AutoPreReorder;
+                if (s == null || s.Positions.Count == 0) return string.Empty;
+                return $"{s.CreatedUtc.ToLocalTime():HH:mm} · {s.Positions.Count}图标";
+            }
+        }
+    }
+
+    public IReadOnlyList<DesktopLayoutSnapshot> GetManualSnapshots()
+    {
+        lock (_snapshotLock)
+        {
+            return _snapshotStore.ManualSnapshots.ToList();
+        }
+    }
 
     public void NotifyIconsRestored()
     {
@@ -251,8 +308,219 @@ public sealed class NativeDesktopLayoutService : IDisposable
 
     public NativeDesktopLayoutService()
     {
+        LoadSnapshotStore();
         WatchDesktopFolder(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
         WatchDesktopFolder(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
+    }
+
+    private void LoadSnapshotStore()
+    {
+        try
+        {
+            if (!File.Exists(_snapshotsPath)) return;
+            string json = File.ReadAllText(_snapshotsPath);
+            if (string.IsNullOrWhiteSpace(json)) return;
+            var loaded = JsonSerializer.Deserialize<DesktopSnapshotStore>(json);
+            if (loaded != null)
+            {
+                loaded.ManualSnapshots ??= new List<DesktopLayoutSnapshot>();
+                if (loaded.AutoPreReorder != null)
+                {
+                    loaded.AutoPreReorder.Positions = new Dictionary<string, DesktopIconCoord>(
+                        loaded.AutoPreReorder.Positions ?? new(), StringComparer.OrdinalIgnoreCase);
+                }
+                foreach (var ms in loaded.ManualSnapshots)
+                {
+                    ms.Positions = new Dictionary<string, DesktopIconCoord>(
+                        ms.Positions ?? new(), StringComparer.OrdinalIgnoreCase);
+                }
+                lock (_snapshotLock)
+                {
+                    _snapshotStore = loaded;
+                }
+            }
+        }
+        catch { }
+    }
+
+    private void SaveSnapshotStore()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppConfigService.ConfigDir);
+            string json;
+            lock (_snapshotLock)
+            {
+                json = JsonSerializer.Serialize(_snapshotStore, new JsonSerializerOptions { WriteIndented = true });
+            }
+            string tmp = _snapshotsPath + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, _snapshotsPath, overwrite: true);
+        }
+        catch { }
+    }
+
+    private static DesktopLayoutSnapshot BuildSnapshotFromItems(string id, string name, List<DesktopItemInfo> items)
+    {
+        var map = new Dictionary<string, DesktopIconCoord>(StringComparer.OrdinalIgnoreCase);
+        foreach (var it in items)
+        {
+            if (string.IsNullOrWhiteSpace(it.ParsingName) || IsTransientPath(it.ParsingName)) continue;
+            map[it.ParsingName] = new DesktopIconCoord { X = it.Position.X, Y = it.Position.Y };
+        }
+        return new DesktopLayoutSnapshot
+        {
+            Id = id,
+            Name = name,
+            CreatedUtc = DateTime.UtcNow,
+            ItemCount = map.Count,
+            Positions = map
+        };
+    }
+
+    public (bool Success, string Message) SaveManualSnapshot(string? customName = null)
+    {
+        if (!NativeDesktopService.IsNativeIconsVisible())
+            return (false, "桌面图标当前已隐藏，无法保存快照");
+        if (!TryGetDesktopView(out _, out var fv, out _, out var sf))
+            return (false, "未能连接到 Windows 原生桌面视图");
+
+        List<DesktopItemInfo>? items = null;
+        try
+        {
+            items = ReadDesktopItems(fv, sf);
+            if (items.Count == 0)
+                return (false, "桌面上当前没有可记录的图标");
+
+            string label = string.IsNullOrWhiteSpace(customName)
+                ? $"快照 {DateTime.Now:MM-dd HH:mm}"
+                : customName.Trim();
+            var snap = BuildSnapshotFromItems(Guid.NewGuid().ToString("N")[..8], label, items);
+            lock (_snapshotLock)
+            {
+                _snapshotStore.ManualSnapshots.Insert(0, snap);
+                if (_snapshotStore.ManualSnapshots.Count > 6)
+                {
+                    _snapshotStore.ManualSnapshots.RemoveRange(6, _snapshotStore.ManualSnapshots.Count - 6);
+                }
+            }
+            SaveSnapshotStore();
+            return (true, $"已保存桌面布局快照「{label}」（{snap.ItemCount} 个图标）");
+        }
+        catch (Exception ex)
+        {
+            return (false, "保存桌面快照失败: " + ex.Message);
+        }
+        finally
+        {
+            if (items != null) FreeItemPidls(items);
+            ReleaseCom(sf);
+            ReleaseCom(fv);
+        }
+    }
+
+    public (bool Success, int RestoredCount, string Message) UndoLastReorder()
+    {
+        DesktopLayoutSnapshot? snap;
+        lock (_snapshotLock)
+        {
+            snap = _snapshotStore.AutoPreReorder;
+        }
+        if (snap == null || snap.Positions.Count == 0)
+            return (false, 0, "暂无可撤销的重排前桌面快照");
+        return RestoreSnapshotInternal(snap, "撤销上次重排");
+    }
+
+    public (bool Success, int RestoredCount, string Message) RestoreManualSnapshot(string snapshotId)
+    {
+        DesktopLayoutSnapshot? snap;
+        lock (_snapshotLock)
+        {
+            snap = _snapshotStore.ManualSnapshots.FirstOrDefault(s =>
+                string.Equals(s.Id, snapshotId, StringComparison.OrdinalIgnoreCase));
+        }
+        if (snap == null || snap.Positions.Count == 0)
+            return (false, 0, "未找到指定的桌面快照");
+        return RestoreSnapshotInternal(snap, $"恢复「{snap.Name}」");
+    }
+
+    public bool DeleteManualSnapshot(string snapshotId)
+    {
+        bool removed;
+        lock (_snapshotLock)
+        {
+            removed = _snapshotStore.ManualSnapshots.RemoveAll(s =>
+                string.Equals(s.Id, snapshotId, StringComparison.OrdinalIgnoreCase)) > 0;
+        }
+        if (removed) SaveSnapshotStore();
+        return removed;
+    }
+
+    public void ClearManualSnapshots()
+    {
+        lock (_snapshotLock)
+        {
+            _snapshotStore.ManualSnapshots.Clear();
+        }
+        SaveSnapshotStore();
+    }
+
+    private (bool Success, int RestoredCount, string Message) RestoreSnapshotInternal(DesktopLayoutSnapshot snap, string actionLabel)
+    {
+        if (!NativeDesktopService.IsNativeIconsVisible())
+            return (false, 0, "桌面图标当前已隐藏，请先显示后再恢复快照");
+        if (!TryGetDesktopView(out _, out var fv, out var fv2, out var sf))
+            return (false, 0, "未能连接到 Windows 原生桌面视图");
+
+        List<DesktopItemInfo>? items = null;
+        try
+        {
+            EnsureAutoArrangeDisabled(fv2);
+            items = ReadDesktopItems(fv, sf);
+            if (items.Count == 0)
+                return (false, 0, "桌面上当前没有图标");
+
+            var pidls = new List<IntPtr>(items.Count);
+            var points = new List<POINT>(items.Count);
+            foreach (var it in items)
+            {
+                if (!string.IsNullOrWhiteSpace(it.ParsingName) && snap.Positions.TryGetValue(it.ParsingName, out var coord))
+                {
+                    pidls.Add(it.Pidl);
+                    points.Add(new POINT { X = coord.X, Y = coord.Y });
+                }
+            }
+
+            if (pidls.Count == 0)
+                return (false, 0, "当前桌面图标与快照无匹配项");
+
+            fv.SelectAndPositionItems((uint)pidls.Count, pidls.ToArray(), points.ToArray(), SVSI_POSITIONITEM);
+
+            lock (_knownLock)
+            {
+                _knownItems.Clear();
+                foreach (var it in items)
+                {
+                    if (!IsTransientPath(it.ParsingName))
+                    {
+                        _knownItems.Add(it.ParsingName);
+                    }
+                }
+            }
+            _lastObservedItemCount = items.Count;
+            _snapshotInitialized = true;
+            return (true, pidls.Count, $"已{actionLabel}：还原 {pidls.Count} 个图标位置");
+        }
+        catch (Exception ex)
+        {
+            return (false, 0, $"{actionLabel}失败: " + ex.Message);
+        }
+        finally
+        {
+            if (items != null) FreeItemPidls(items);
+            ReleaseCom(sf);
+            ReleaseCom(fv);
+        }
     }
 
     private void WatchDesktopFolder(string dir)
@@ -388,6 +656,17 @@ public sealed class NativeDesktopLayoutService : IDisposable
                 _snapshotInitialized = true;
                 _lastObservedItemCount = 0;
                 return (true, 0, 0, "桌面上当前没有图标");
+            }
+
+            // Auto-save pre-reorder desktop layout snapshot so users can 1-click Undo anytime
+            var preSnap = BuildSnapshotFromItems("__auto_pre_reorder__", "重排前自动快照", items);
+            if (preSnap.Positions.Count > 0)
+            {
+                lock (_snapshotLock)
+                {
+                    _snapshotStore.AutoPreReorder = preSnap;
+                }
+                SaveSnapshotStore();
             }
 
             var leftItems = items
