@@ -69,7 +69,7 @@ public partial class QuickPreviewWindow : Window
         WpFavBtn.Visibility = Visibility.Visible;
         WpApplyBtn.Visibility = Visibility.Visible;
         WpFavBtn.Content = wallpaper.IsFavorite ? "★ 已收藏" : "☆ 收藏";
-        WpApplyBtn.Content = wallpaper.IsCurrent ? "当前供奉中" : "设为桌面壁纸 (Enter)";
+        WpApplyBtn.Content = wallpaper.IsCurrent ? "当前壁纸" : "设为桌面壁纸 (Enter)";
         WpApplyBtn.IsEnabled = !wallpaper.IsCurrent;
 
         LoadWallpaperPreview(wallpaper);

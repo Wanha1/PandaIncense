@@ -63,7 +63,7 @@ public class WallpaperEntry : INotifyPropertyChanged
         }
     }
 
-    public string CurrentBadgeText => IsCurrent ? "☯ 供奉中" : "点击应用";
+    public string CurrentBadgeText => IsCurrent ? "✓ 当前壁纸" : "点击应用";
     public string CurrentBorderBrush => IsCurrent ? "#F5C451" : "#2E64748B";
 
     public bool IsFavorite

@@ -557,23 +557,23 @@ public partial class DeskBoxWindow : Window
         EdgeStripTitleText.Text = BoxConfig.Title;
         if (BoxConfig.EdgeDockMode == "Top")
         {
-            AutoRollBtn.Content = "贴顶";
-            AutoRollBtn.ToolTip = "当前：贴屏幕顶边自动隐藏（点击切换为自动卷帘）";
+            AutoRollBtn.Content = "顶边隐藏";
+            AutoRollBtn.ToolTip = "当前：贴屏幕顶边自动隐藏（点击切换为离开折叠）";
         }
         else if (BoxConfig.EdgeDockMode == "Right")
         {
-            AutoRollBtn.Content = "贴右";
-            AutoRollBtn.ToolTip = "当前：贴屏幕右边自动隐藏（点击切换为自动卷帘）";
+            AutoRollBtn.Content = "侧边隐藏";
+            AutoRollBtn.ToolTip = "当前：贴屏幕右边自动隐藏（点击切换为离开折叠）";
         }
         else if (BoxConfig.AutoRollUpOnLeave)
         {
-            AutoRollBtn.Content = "自动卷";
-            AutoRollBtn.ToolTip = "当前：鼠标离开自动卷成标题条（点击切换为固定常开）";
+            AutoRollBtn.Content = "自动隐藏";
+            AutoRollBtn.ToolTip = "当前：鼠标离开自动折叠（点击切换为固定显示）";
         }
         else
         {
-            AutoRollBtn.Content = "常开";
-            AutoRollBtn.ToolTip = "当前：固定展开不自动收起（点击开启离开自动卷帘）";
+            AutoRollBtn.Content = "固定显示";
+            AutoRollBtn.ToolTip = "当前：固定展开不自动收起（点击开启离开自动隐藏）";
         }
 
         RollToggleBtn.Content = BoxConfig.IsRolledUp ? "\uE70D" : "\uE70E";
@@ -1171,6 +1171,34 @@ public partial class DeskBoxWindow : Window
         }
     }
 
+    /// <summary>
+    /// Gently slides the drawer open once after first-run onboarding so new users immediately see where it lives,
+    /// then naturally collapses back after 3.5s unless the user moves their mouse into it.
+    /// </summary>
+    public void ShowWelcomePeekOnce()
+    {
+        if (_isEdgeHidden)
+        {
+            UnrollFromEdge();
+        }
+        else if (BoxConfig.IsRolledUp)
+        {
+            ApplyRollUpState(false, save: false);
+        }
+        var oldInterval = _leaveTimer.Interval;
+        _leaveTimer.Stop();
+        _leaveTimer.Interval = TimeSpan.FromMilliseconds(3600);
+        _leaveTimer.Start();
+        var restore = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3800) };
+        restore.Tick += (_, _) =>
+        {
+            restore.Stop();
+            if (!_leaveTimer.IsEnabled) SyncLeaveTimerInterval();
+            else _leaveTimer.Interval = oldInterval;
+        };
+        restore.Start();
+    }
+
     private void EdgeDockStrip_MouseDown(object sender, MouseButtonEventArgs e) => UnrollFromEdge();
 
     private void Window_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
@@ -1511,31 +1539,31 @@ public partial class DeskBoxWindow : Window
             cm.Items.Add(new Separator());
         }
 
-        var mNewFolder = new MenuItem { Header = "＋ 新建文件夹抽屉..." };
+        var mNewFolder = new MenuItem { Header = "＋ 添加文件夹抽屉..." };
         mNewFolder.Click += (_, _) => _host.PromptCreateFolderBox();
 
-        var mPresetTop = new MenuItem { Header = "布局切换：顶部多窗口并排（推荐）" };
+        var mPresetTop = new MenuItem { Header = "布局：顶部多窗口并排（推荐）" };
         mPresetTop.Click += (_, _) => _host.ApplyBoxLayoutPreset("TopRollup");
 
-        var mPresetVert = new MenuItem { Header = "布局切换：右侧多窗口竖排" };
+        var mPresetVert = new MenuItem { Header = "布局：右侧多窗口竖排" };
         mPresetVert.Click += (_, _) => _host.ApplyBoxLayoutPreset("RightVertical");
 
-        var mPresetRight = new MenuItem { Header = "布局切换：右侧多窗口双列" };
+        var mPresetRight = new MenuItem { Header = "布局：右侧多窗口双列" };
         mPresetRight.Click += (_, _) => _host.ApplyBoxLayoutPreset("RightTwoCol");
 
         var mLockAll = new MenuItem { Header = "锁定全部抽屉位置（防误拖）", IsCheckable = true, IsChecked = _host.IsLayoutLocked };
         mLockAll.Click += (_, _) => _host.SetLayoutLocked(mLockAll.IsChecked);
 
-        var mWallpaper = new MenuItem { Header = "✨ 打开太清融合壁纸仙境" };
+        var mWallpaper = new MenuItem { Header = "打开壁纸中心" };
         mWallpaper.Click += (_, _) => _host.OpenFloatingDrawer("Wallpaper");
 
-        var mSettings = new MenuItem { Header = "⚙ 打开道场与工作台设置" };
+        var mSettings = new MenuItem { Header = "工作台设置" };
         mSettings.Click += (_, _) => _host.OpenFloatingDrawer("Settings");
 
-        var mSingle = new MenuItem { Header = "切回旧版单窗口模式" };
+        var mSingle = new MenuItem { Header = "切回单窗口模式" };
         mSingle.Click += (_, _) => _host.ApplyBoxLayoutPreset("SingleWindow");
 
-        var mAbout = new MenuItem { Header = $"☯ 关于 {AppInfo.AppName} · 三清殿 ({AppInfo.Version})" };
+        var mAbout = new MenuItem { Header = $"关于 {AppInfo.AppName} ({AppInfo.Version})" };
         mAbout.Click += (_, _) => _host.OpenAboutWindow();
 
         cm.Items.Add(mNewFolder);
@@ -1589,7 +1617,7 @@ public partial class DeskBoxWindow : Window
         var res = System.Windows.Application.Current.Resources;
         var dlg = new Window
         {
-            Title = "重命名洞天抽屉",
+            Title = "重命名抽屉",
             Width = 330,
             Height = 148,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,
@@ -1803,9 +1831,9 @@ public partial class DeskBoxWindow : Window
         FileListBox.ItemsSource = list;
         FooterHint.Text = list.Count == _itemsCache.Count
             ? (_host.HasWxWork
-                ? $"☯ 三清护持 · {list.Count} 项 · 空格预览 · 拖出直发企微"
-                : $"☯ 三清护持 · {list.Count} 项 · 空格预览 · 拖出直发微信 / 应用")
-            : $"☯ 灵识命中 {list.Count} / {_itemsCache.Count} 项";
+                ? $"{list.Count} 项 · 空格预览 · 拖出直发企微"
+                : $"{list.Count} 项 · 空格预览 · 拖出直发微信 / 应用")
+            : $"找到 {list.Count} / {_itemsCache.Count} 项";
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)

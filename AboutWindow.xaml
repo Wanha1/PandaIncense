@@ -204,7 +204,7 @@
                     <StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                             <Border Width="3" Height="12" CornerRadius="1.5" Background="#22D3EE" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="道场运行状态与环境" FontSize="11.5" FontWeight="SemiBold" Foreground="#F5C451" VerticalAlignment="Center"/>
+                            <TextBlock Text="运行状态与环境" FontSize="11.5" FontWeight="SemiBold" Foreground="#F5C451" VerticalAlignment="Center"/>
                         </StackPanel>
                         <TextBlock x:Name="DiagInfoText" FontSize="11.2" Foreground="#CBD5E1" TextWrapping="Wrap" LineHeight="19.5"/>
                         <Border x:Name="UpdateBanner" Visibility="Collapsed" Background="#24F5C451" BorderBrush="#66F5C451" BorderThickness="1"
@@ -234,7 +234,7 @@
                         <Button Style="{StaticResource PrimaryCinnabarBtn}" Click="ReorderNow_Click" Margin="0,0,8,0">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE8FD;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Margin="0,1,6,0" VerticalAlignment="Center"/>
-                                <TextBlock Text="三清归位 · 重排桌面" VerticalAlignment="Center"/>
+                                <TextBlock Text="一键整理桌面" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button x:Name="CheckUpdateBtn" Style="{StaticResource CyberJadeBtn}" Click="CheckUpdate_Click">
@@ -244,7 +244,7 @@
                             </StackPanel>
                         </Button>
                     </StackPanel>
-                    <Button Content="退殿" ToolTip="关闭窗口 (Esc)" Style="{StaticResource CyberJadeBtn}" HorizontalAlignment="Right" Width="74" Click="Close_Click"/>
+                    <Button Content="关闭" ToolTip="关闭窗口 (Esc)" Style="{StaticResource CyberJadeBtn}" HorizontalAlignment="Right" Width="74" Click="Close_Click"/>
                 </Grid>
 
                 <!-- Footer Credit (clickable GitHub repo link) -->

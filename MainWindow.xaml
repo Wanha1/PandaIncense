@@ -449,10 +449,7 @@
 
                         <Grid Grid.Row="0" Margin="0,0,0,8" Background="Transparent" MouseLeftButtonDown="FloatingDrawerHeader_MouseLeftButtonDown">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Background="#22F5C451" BorderBrush="#55F5C451" BorderThickness="1" CornerRadius="5" Padding="5,1.5" Margin="0,0,7,0" VerticalAlignment="Center">
-                                    <TextBlock Text="太清" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentGoldBrush}"/>
-                                </Border>
-                                <TextBlock Text="融合壁纸仙境" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="融合壁纸中心" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="WallpaperCountLabel" Text="" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="8,2,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -554,6 +551,7 @@
                                  VirtualizingPanel.ScrollUnit="Pixel"
                                  ItemContainerStyle="{StaticResource WallpaperItemStyle}"
                                  ItemTemplate="{StaticResource WallpaperCardTemplate}"
+                                 PreviewMouseLeftButtonDown="WallpaperListBox_PreviewMouseLeftButtonDown"
                                  PreviewMouseLeftButtonUp="WallpaperListBox_PreviewMouseLeftButtonUp"
                                  PreviewMouseRightButtonDown="WallpaperListBox_PreviewMouseRightButtonDown"
                                  PreviewKeyDown="WallpaperListBox_PreviewKeyDown"/>
@@ -581,7 +579,7 @@
                             <Grid Margin="0,0,0,10" Background="Transparent" MouseLeftButtonDown="FloatingDrawerHeader_MouseLeftButtonDown">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource AccentGoldBrush}" Margin="0,1,6,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="道场与工作台设置" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="工作台设置" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <Button Content="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" HorizontalAlignment="Right" Width="26" Height="24" Padding="0"
                                         Style="{StaticResource HeaderBtnStyle}" Click="CloseDrawers_Click"/>
@@ -608,17 +606,12 @@
                                                RenderOptions.BitmapScalingMode="HighQuality"/>
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock x:Name="SettingsBrandTitle" Text="熊猫烧香 v3.5.0" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                            <Border Background="#CCBE123C" CornerRadius="3.5" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="祭拜三清" FontSize="8.8" FontWeight="Bold" Foreground="#FEF08A"/>
-                                            </Border>
-                                        </StackPanel>
-                                        <TextBlock Text="赛博道观 · 玉清软件 · 上清文件 · 太清壁纸" FontSize="10.2" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+                                        <TextBlock x:Name="SettingsBrandTitle" Text="熊猫烧香 v3.7.2" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="Win11 原生桌面整理 · 隐身抽屉 · 融合壁纸" FontSize="10.2" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button x:Name="SettingsUpdateBtn" Content="更新" Style="{StaticResource HeaderBtnStyle}" Click="CheckUpdate_Click" Margin="0,0,5,0"/>
-                                        <Button Content="三清殿" ToolTip="打开关于熊猫烧香" Style="{StaticResource HeaderBtnStyle}" Click="About_Click"/>
+                                        <Button Content="关于" ToolTip="关于熊猫烧香" Style="{StaticResource HeaderBtnStyle}" Click="About_Click"/>
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -702,39 +695,47 @@
                             <CheckBox x:Name="LockAllBoxesCheck" Content="锁定全部抽屉位置与大小（防误拖）"
                                       Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
                                       Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
-                            <CheckBox x:Name="EdgeAutoHideCheck" Content="单窗口模式：右侧贴边自动隐藏"
-                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
-                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
-                            <CheckBox x:Name="TakeoverCheck" Content="旧版接管模式（隐藏原生桌面，用左侧替代窗口）"
-                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
-                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
-                            <CheckBox x:Name="TrayAnimationCheck" Content="托盘动态烧香微动效（香火呼吸 + 轻烟）"
-                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
-                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
                             <CheckBox x:Name="AutoCheckUpdatesCheck" Content="每日静默检测 GitHub 新版本（仅气泡提醒，不自动安装）"
                                       Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
                                       Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
                             <CheckBox x:Name="AutoStartCheck" Content="开机自动启动"
-                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,12"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,10"
                                       Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
 
                             <!-- Quick Actions -->
-                            <WrapPanel Margin="0,0,0,10">
+                            <WrapPanel Margin="0,0,0,8">
                                 <Button Style="{StaticResource HeaderBtnStyle}" Click="ReorderNativeDesktop_Click" Margin="0,0,6,6">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE8FD;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Margin="0,1,5,0" VerticalAlignment="Center"/>
-                                        <TextBlock Text="一键重排桌面" VerticalAlignment="Center"/>
+                                        <TextBlock Text="一键整理桌面" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
-                                <Button Content="↩ 撤销上次重排" ToolTip="一键恢复上次「一键重排桌面」之前的图标坐标快照" Style="{StaticResource HeaderBtnStyle}" Click="UndoReorderDesktop_Click" Margin="0,0,6,6"/>
+                                <Button Content="↩ 撤销上次重排" ToolTip="一键恢复上次整理前的桌面图标坐标快照" Style="{StaticResource HeaderBtnStyle}" Click="UndoReorderDesktop_Click" Margin="0,0,6,6"/>
                                 <Button Content="💾 保存桌面快照" ToolTip="记录当前桌面所有图标精确坐标（最多保留6份）" Style="{StaticResource HeaderBtnStyle}" Click="SaveDesktopSnapshot_Click" Margin="0,0,6,6"/>
-                                <Button Content="📂 自动分类规则" ToolTip="按扩展名/关键词自动整理桌面文件（Fences 风格，支持钉为抽屉）" Style="{StaticResource HeaderBtnStyle}" Click="OpenRulesManager_Click" Margin="0,0,6,6"/>
-                                <Button Content="＋ 新建文件夹抽屉" Style="{StaticResource HeaderBtnStyle}" Click="NewFolderBox_Click" Margin="0,0,6,6"/>
+                                <Button Content="📂 自动分类规则" ToolTip="按扩展名/关键词自动整理桌面文件（支持钉为抽屉）" Style="{StaticResource HeaderBtnStyle}" Click="OpenRulesManager_Click" Margin="0,0,6,6"/>
+                                <Button Content="＋ 添加文件夹抽屉" Style="{StaticResource HeaderBtnStyle}" Click="NewFolderBox_Click" Margin="0,0,6,6"/>
                                 <Button Content="打开壁纸目录" Style="{StaticResource HeaderBtnStyle}" Click="OpenWallpapersFolder_Click" Margin="0,0,6,6"/>
                                 <Button Content="打开配置目录" Style="{StaticResource HeaderBtnStyle}" Click="OpenConfigFolder_Click" Margin="0,0,6,6"/>
-                                <Button Content="查看新手引导" Style="{StaticResource HeaderBtnStyle}" Click="ShowOnboarding_Click" Margin="0,0,6,6"/>
-                                <Button Content="重置左侧图标顺序" Style="{StaticResource HeaderBtnStyle}" Click="ResetLeftOrder_Click" Margin="0,0,0,6"/>
+                                <Button Content="查看新手引导" Style="{StaticResource HeaderBtnStyle}" Click="ShowOnboarding_Click" Margin="0,0,0,6"/>
                             </WrapPanel>
+
+                            <!-- Collapsible Advanced & Legacy Options -->
+                            <Expander Header="高级与旧版兼容选项" IsExpanded="False"
+                                      Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,10">
+                                <StackPanel Margin="4,8,0,2">
+                                    <CheckBox x:Name="TrayAnimationCheck" Content="托盘图标动态香火微动效"
+                                              Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11.8" Margin="0,0,0,7"
+                                              Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                                    <CheckBox x:Name="EdgeAutoHideCheck" Content="单窗口模式：右侧贴边自动隐藏"
+                                              Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11.8" Margin="0,0,0,7"
+                                              Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                                    <CheckBox x:Name="TakeoverCheck" Content="旧版接管模式（隐藏原生桌面，改用左侧替代窗口）"
+                                              Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11.8" Margin="0,0,0,8"
+                                              Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                                    <Button Content="重置旧版左侧图标顺序" HorizontalAlignment="Left"
+                                            Style="{StaticResource HeaderBtnStyle}" Click="ResetLeftOrder_Click" FontSize="11"/>
+                                </StackPanel>
+                            </Expander>
 
                             <!-- Diagnostic & Recovery -->
                             <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="9" Margin="0,0,0,4">

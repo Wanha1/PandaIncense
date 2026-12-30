@@ -252,8 +252,8 @@
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Border x:Name="AccentDot" Width="7" Height="7" CornerRadius="3.5" Background="#22D3EE" Margin="0,0,6,0"/>
-                        <Border x:Name="DaoTagBorder" Background="{DynamicResource AccentSoftBrush}" BorderBrush="#44F5C451" BorderThickness="0.8" CornerRadius="4" Padding="4.5,0.5" Margin="0,0,6,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="DaoTagText" Text="玉清" FontSize="9.2" FontWeight="Bold" Foreground="{DynamicResource AccentGoldBrush}"/>
+                        <Border x:Name="DaoTagBorder" Visibility="Collapsed" Background="{DynamicResource AccentSoftBrush}" BorderBrush="#44F5C451" BorderThickness="0.8" CornerRadius="4" Padding="4.5,0.5" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="DaoTagText" Text="" FontSize="9.2" FontWeight="Bold" Foreground="{DynamicResource AccentGoldBrush}"/>
                         </Border>
                         <TextBlock x:Name="BoxTitleText" Text="最近打开" FontSize="12.5" FontWeight="Bold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="150"/>
@@ -267,7 +267,7 @@
                         <Button x:Name="ViewModeBtn" Content="&#xF0E2;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10.5"
                                 ToolTip="切换：列表视图 / 缩略图网格视图" Width="23" Height="24"
                                 Style="{StaticResource BoxBtnStyle}" Click="ViewModeBtn_Click" Margin="0,0,2,0"/>
-                        <Button x:Name="AutoRollBtn" Content="自动卷" ToolTip="切换：离开自动卷帘折叠 / 固定常开"
+                        <Button x:Name="AutoRollBtn" Content="自动隐藏" ToolTip="切换：离开自动隐藏 / 固定显示"
                                 Style="{StaticResource BoxBtnStyle}" Click="AutoRollBtn_Click" Margin="0,0,3,0"/>
                         <Button x:Name="RollToggleBtn" Content="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
                                 ToolTip="手动卷帘折叠 / 展开（也可双击标题栏）" Width="24" Height="24"
@@ -303,7 +303,7 @@
                             <TextBox x:Name="SearchBox" Grid.Column="1" BorderThickness="0" Background="Transparent"
                                      FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
                                      VerticalAlignment="Center" TextChanged="SearchBox_TextChanged"/>
-                            <TextBlock x:Name="SearchPlaceholder" Grid.Column="1" Text="搜索此格子（Ctrl+F · 空格预览）"
+                            <TextBlock x:Name="SearchPlaceholder" Grid.Column="1" Text="搜索当前抽屉（Ctrl+F · 空格预览）"
                                        FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
                             <Button x:Name="ClearSearchBtn" Grid.Column="2" Content="✕" Visibility="Collapsed"
                                     Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10.5" Cursor="Hand"
@@ -347,7 +347,7 @@
 
                     <!-- Footer Hint -->
                     <Border Grid.Row="3" BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="0,1,0,0" Margin="0,5,0,0" Padding="3,7,3,1">
-                        <TextBlock x:Name="FooterHint" Text="☯ 熊猫烧香 · 敬奉三清 · 多选批拖发企微 · 双击标题栏卷起"
+                        <TextBlock x:Name="FooterHint" Text="多选拖拽直发企微 / 微信 · 空格预览 · 双击标题栏折叠"
                                    FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
                     </Border>
                 </Grid>

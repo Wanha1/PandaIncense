@@ -110,6 +110,7 @@ public partial class MainWindow : Window
     private bool _isDraggingOut;
     private bool _deferSingleSelectOnMouseUp;
     private FileEntry? _deferredClickItem;
+    private WallpaperEntry? _wpPressedEntry;
     private bool _isExiting;
     private bool _hasCleanedUp;
 
@@ -641,11 +642,11 @@ public partial class MainWindow : Window
         HotkeyBadge.Text = _windowHelper.ActiveHotkeyLabel;
         if (_quickSearchMenuItem != null)
         {
-            _quickSearchMenuItem.Text = $"🔍 灵识全局搜索 ({_windowHelper.SearchHotkeyLabel})";
+            _quickSearchMenuItem.Text = $"🔍 全局搜索 ({_windowHelper.SearchHotkeyLabel})";
         }
         if (_reorderMenuItem != null)
         {
-            _reorderMenuItem.Text = $"🕯 敬香重排桌面图标 ({_windowHelper.ReorderHotkeyLabel})";
+            _reorderMenuItem.Text = $"✨ 一键整理桌面图标 ({_windowHelper.ReorderHotkeyLabel})";
         }
         ThemeBtn.Content = _isDarkTheme ? "\uE706" : "\uE708";
         if (WallpaperBtn != null) WallpaperBtn.Visibility = _config.WallpaperFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
@@ -807,7 +808,7 @@ public partial class MainWindow : Window
                         _trayIcon?.ShowBalloonTip(
                             4500,
                             $"发现熊猫烧香 {res.LatestVersion} 新版本",
-                            "右键托盘点击「检查更新」或打开三清殿即可一键在线热更新",
+                            "右键托盘点击「检查更新」或打开「关于」即可一键在线热更新",
                             System.Windows.Forms.ToolTipIcon.Info);
                     }
                     catch { }
@@ -847,12 +848,21 @@ public partial class MainWindow : Window
                 try
                 {
                     _trayIcon?.ShowBalloonTip(
-                        3500,
-                        "熊猫烧香已入驻托盘",
-                        "移至屏幕顶边青金微光处呼出抽屉，双击桌面空白处可清屏，右键托盘可切壁纸与设置",
+                        4000,
+                        "熊猫烧香已就绪",
+                        $"移至顶边微光呼出抽屉 · 按 {_windowHelper.SearchHotkeyLabel} 全局搜索 · 右键托盘看更多",
                         System.Windows.Forms.ToolTipIcon.Info);
                 }
                 catch { }
+
+                // Smoothly slide out the Recent drawer once so first-time users immediately see where it lives
+                _ = Dispatcher.BeginInvoke(async () =>
+                {
+                    await Task.Delay(320);
+                    if (_isExiting) return;
+                    var recentBox = _boxWindows.FirstOrDefault(b => b.BoxConfig.Kind == "Recent");
+                    recentBox?.ShowWelcomePeekOnce();
+                }, DispatcherPriority.ApplicationIdle);
             }
         }
         catch { }
@@ -1787,7 +1797,7 @@ public partial class MainWindow : Window
 
         string tip = _isElevated
             ? $"{AppInfo.AppName} {AppInfo.Version} (管理员模式-点设置修复)"
-            : $"{AppInfo.AppName} {AppInfo.Version} ({_windowHelper.ActiveHotkeyLabel})";
+            : $"{AppInfo.AppName} {AppInfo.Version} · 左键呼出抽屉 · {_windowHelper.SearchHotkeyLabel} 搜索";
 
         _trayIcon = new System.Windows.Forms.NotifyIcon
         {
@@ -1807,23 +1817,32 @@ public partial class MainWindow : Window
         };
 
         var menu = new System.Windows.Forms.ContextMenuStrip();
-        _quickSearchMenuItem = new System.Windows.Forms.ToolStripMenuItem($"🔍 灵识全局搜索 ({_windowHelper.SearchHotkeyLabel})");
+
+        // Top-level high-frequency actions (slim, zero overwhelm)
+        _quickSearchMenuItem = new System.Windows.Forms.ToolStripMenuItem($"🔍 全局搜索 ({_windowHelper.SearchHotkeyLabel})");
         _quickSearchMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(ToggleQuickSearchWindow);
         menu.Items.Add(_quickSearchMenuItem);
 
-        _reorderMenuItem = new System.Windows.Forms.ToolStripMenuItem($"🕯 敬香重排桌面图标 ({_windowHelper.ReorderHotkeyLabel})");
+        menu.Items.Add($"📂 呼出 / 隐藏抽屉 ({_windowHelper.ActiveHotkeyLabel})", null, (_, _) => Dispatcher.BeginInvoke(TogglePeekMode));
+
+        _reorderMenuItem = new System.Windows.Forms.ToolStripMenuItem($"✨ 一键整理桌面图标 ({_windowHelper.ReorderHotkeyLabel})");
         _reorderMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(ReorderNativeDesktopNow);
         menu.Items.Add(_reorderMenuItem);
 
-        _undoReorderMenuItem = new System.Windows.Forms.ToolStripMenuItem("↩ 撤销上次重排（恢复桌面快照）");
+        menu.Items.Add("👁 隐藏 / 显示桌面图标", null, (_, _) => Dispatcher.BeginInvoke(ToggleNativeIconsVisibilityFromTray));
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+
+        // Submenu 1: Desktop Organize & Snapshots
+        var desktopSub = new System.Windows.Forms.ToolStripMenuItem("桌面整理与快照");
+        _undoReorderMenuItem = new System.Windows.Forms.ToolStripMenuItem("↩ 撤销上次重排（暂无快照）");
         _undoReorderMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(UndoReorderDesktopNow);
-        menu.Items.Add(_undoReorderMenuItem);
+        desktopSub.DropDownItems.Add(_undoReorderMenuItem);
 
-        _snapshotsMenuItem = new System.Windows.Forms.ToolStripMenuItem("💾 桌面布局快照");
+        _snapshotsMenuItem = new System.Windows.Forms.ToolStripMenuItem("💾 布局快照");
         _snapshotsMenuItem.DropDownOpening += (_, _) => PopulateSnapshotsSubMenu();
-        menu.Items.Add(_snapshotsMenuItem);
+        desktopSub.DropDownItems.Add(_snapshotsMenuItem);
 
-        menu.Opening += (_, _) =>
+        desktopSub.DropDownOpening += (_, _) =>
         {
             if (_undoReorderMenuItem != null)
             {
@@ -1835,48 +1854,58 @@ public partial class MainWindow : Window
             }
         };
 
-        menu.Items.Add("📂 自动分类规则...", null, (_, _) => Dispatcher.BeginInvoke(OpenRulesManagerWindow));
-        menu.Items.Add("⚡ 按规则整理桌面", null, (_, _) => Dispatcher.BeginInvoke(ApplyDesktopRulesNow));
-        menu.Items.Add("☯ 清屏悟道：隐藏 / 显示全部桌面图标", null, (_, _) => Dispatcher.BeginInvoke(ToggleNativeIconsVisibilityFromTray));
-        menu.Items.Add($"📜 呼出 / 收起桌面抽屉 ({_windowHelper.ActiveHotkeyLabel})", null, (_, _) => Dispatcher.BeginInvoke(TogglePeekMode));
-        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        desktopSub.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
+        desktopSub.DropDownItems.Add("自动分类规则...", null, (_, _) => Dispatcher.BeginInvoke(OpenRulesManagerWindow));
+        desktopSub.DropDownItems.Add("按规则整理桌面", null, (_, _) => Dispatcher.BeginInvoke(ApplyDesktopRulesNow));
+        desktopSub.DropDownItems.Add("＋ 添加文件夹抽屉...", null, (_, _) => Dispatcher.BeginInvoke(PromptCreateFolderBox));
+        menu.Items.Add(desktopSub);
 
-        menu.Items.Add("＋ 新建洞天文件夹抽屉...", null, (_, _) => Dispatcher.BeginInvoke(PromptCreateFolderBox));
-        menu.Items.Add("布局：顶部多窗口并排（推荐）", null, (_, _) => Dispatcher.BeginInvoke(() => ApplyBoxLayoutPreset("TopRollup")));
-        menu.Items.Add("布局：右侧多窗口竖排", null, (_, _) => Dispatcher.BeginInvoke(() => ApplyBoxLayoutPreset("RightVertical")));
-        menu.Items.Add("布局：右侧多窗口双列", null, (_, _) => Dispatcher.BeginInvoke(() => ApplyBoxLayoutPreset("RightTwoCol")));
-        menu.Items.Add("布局：旧版单窗口模式", null, (_, _) => Dispatcher.BeginInvoke(() => ApplyBoxLayoutPreset("SingleWindow")));
-        menu.Items.Add("切换玄墨深色 / 宣纸浅色", null, (_, _) => Dispatcher.BeginInvoke(ToggleTheme));
-
-        _nextWallpaperMenuItem = new System.Windows.Forms.ToolStripMenuItem("🖼 太清换境：下一张融合壁纸");
-        _nextWallpaperMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(ApplyNextWallpaper);
-        _nextWallpaperMenuItem.Visible = _config.WallpaperFeatureEnabled;
-        menu.Items.Add(_nextWallpaperMenuItem);
-
-        _openWallpaperMenuItem = new System.Windows.Forms.ToolStripMenuItem("✨ 打开太清融合壁纸仙境");
+        // Submenu 2: Wallpaper Center
+        var wallpaperSub = new System.Windows.Forms.ToolStripMenuItem("壁纸中心");
+        _openWallpaperMenuItem = new System.Windows.Forms.ToolStripMenuItem("打开壁纸中心");
         _openWallpaperMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => OpenFloatingDrawer("Wallpaper"));
         _openWallpaperMenuItem.Visible = _config.WallpaperFeatureEnabled;
-        menu.Items.Add(_openWallpaperMenuItem);
+        wallpaperSub.DropDownItems.Add(_openWallpaperMenuItem);
 
-        menu.Items.Add("⚙ 打开道场与工作台设置", null, (_, _) => Dispatcher.BeginInvoke(() => OpenFloatingDrawer("Settings")));
-        menu.Items.Add("立即刷新列表", null, (_, _) => Dispatcher.BeginInvoke(() => { RefreshAllData(); RefreshLeftShortcuts(); }));
-        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        _nextWallpaperMenuItem = new System.Windows.Forms.ToolStripMenuItem("切换下一张壁纸");
+        _nextWallpaperMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(ApplyNextWallpaper);
+        _nextWallpaperMenuItem.Visible = _config.WallpaperFeatureEnabled;
+        wallpaperSub.DropDownItems.Add(_nextWallpaperMenuItem);
 
-        _nativeSplitMenuItem = new System.Windows.Forms.ToolStripMenuItem("原生桌面左右分栏（左软件 / 右文件）")
+        wallpaperSub.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
+        _wallpaperEnabledMenuItem = new System.Windows.Forms.ToolStripMenuItem("启用内置壁纸中心")
         {
             CheckOnClick = true,
-            Checked = _config.NativeSplitDesktop
+            Checked = _config.WallpaperFeatureEnabled
         };
-        _nativeSplitMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetNativeSplitDesktop(_nativeSplitMenuItem.Checked, save: true));
-        menu.Items.Add(_nativeSplitMenuItem);
+        _wallpaperEnabledMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetWallpaperFeatureEnabled(_wallpaperEnabledMenuItem.Checked));
+        wallpaperSub.DropDownItems.Add(_wallpaperEnabledMenuItem);
 
-        _dblClickToggleMenuItem = new System.Windows.Forms.ToolStripMenuItem("双击桌面空白处隐藏 / 显示全部图标")
+        _autoWpThemeMenuItem = new System.Windows.Forms.ToolStripMenuItem("按壁纸明暗自动切深 / 浅色")
         {
             CheckOnClick = true,
-            Checked = _config.DoubleClickDesktopToggle
+            Checked = _config.AutoThemeByWallpaper
         };
-        _dblClickToggleMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetDoubleClickDesktopToggle(_dblClickToggleMenuItem.Checked, save: true));
-        menu.Items.Add(_dblClickToggleMenuItem);
+        _autoWpThemeMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetAutoWallpaperTheme(_autoWpThemeMenuItem.Checked));
+        wallpaperSub.DropDownItems.Add(_autoWpThemeMenuItem);
+        menu.Items.Add(wallpaperSub);
+
+        // Submenu 3: Layout & Appearance
+        var layoutSub = new System.Windows.Forms.ToolStripMenuItem("抽屉布局与外观");
+        layoutSub.DropDownItems.Add("顶部多窗口并排（推荐）", null, (_, _) => Dispatcher.BeginInvoke(() => ApplyBoxLayoutPreset("TopRollup")));
+        layoutSub.DropDownItems.Add("右侧多窗口竖排", null, (_, _) => Dispatcher.BeginInvoke(() => ApplyBoxLayoutPreset("RightVertical")));
+        layoutSub.DropDownItems.Add("右侧多窗口双列", null, (_, _) => Dispatcher.BeginInvoke(() => ApplyBoxLayoutPreset("RightTwoCol")));
+        layoutSub.DropDownItems.Add("单窗口模式", null, (_, _) => Dispatcher.BeginInvoke(() => ApplyBoxLayoutPreset("SingleWindow")));
+        layoutSub.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
+        layoutSub.DropDownItems.Add("切换深色 / 浅色外观", null, (_, _) => Dispatcher.BeginInvoke(ToggleTheme));
+
+        _lockBoxesMenuItem = new System.Windows.Forms.ToolStripMenuItem("锁定全部抽屉位置")
+        {
+            CheckOnClick = true,
+            Checked = _config.LockAllBoxes
+        };
+        _lockBoxesMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetLayoutLocked(_lockBoxesMenuItem.Checked));
+        layoutSub.DropDownItems.Add(_lockBoxesMenuItem);
 
         _showDesktopBoxMenuItem = new System.Windows.Forms.ToolStripMenuItem("显示顶部「桌面文件」抽屉")
         {
@@ -1884,63 +1913,58 @@ public partial class MainWindow : Window
             Checked = _config.ShowDesktopBox
         };
         _showDesktopBoxMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetShowDesktopBox(_showDesktopBoxMenuItem.Checked, save: true));
-        menu.Items.Add(_showDesktopBoxMenuItem);
+        layoutSub.DropDownItems.Add(_showDesktopBoxMenuItem);
 
-        _wallpaperEnabledMenuItem = new System.Windows.Forms.ToolStripMenuItem("启用内置融合壁纸中心")
+        _nativeSplitMenuItem = new System.Windows.Forms.ToolStripMenuItem("原生桌面左右分栏")
         {
             CheckOnClick = true,
-            Checked = _config.WallpaperFeatureEnabled
+            Checked = _config.NativeSplitDesktop
         };
-        _wallpaperEnabledMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetWallpaperFeatureEnabled(_wallpaperEnabledMenuItem.Checked));
-        menu.Items.Add(_wallpaperEnabledMenuItem);
+        _nativeSplitMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetNativeSplitDesktop(_nativeSplitMenuItem.Checked, save: true));
+        layoutSub.DropDownItems.Add(_nativeSplitMenuItem);
 
-        _autoWpThemeMenuItem = new System.Windows.Forms.ToolStripMenuItem("按壁纸明暗自动切深/浅毛玻璃")
+        _dblClickToggleMenuItem = new System.Windows.Forms.ToolStripMenuItem("双击桌面空白处隐藏图标")
         {
             CheckOnClick = true,
-            Checked = _config.AutoThemeByWallpaper
+            Checked = _config.DoubleClickDesktopToggle
         };
-        _autoWpThemeMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetAutoWallpaperTheme(_autoWpThemeMenuItem.Checked));
-        menu.Items.Add(_autoWpThemeMenuItem);
+        _dblClickToggleMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetDoubleClickDesktopToggle(_dblClickToggleMenuItem.Checked, save: true));
+        layoutSub.DropDownItems.Add(_dblClickToggleMenuItem);
 
-        _trayAnimMenuItem = new System.Windows.Forms.ToolStripMenuItem("托盘动态烧香微动效")
-        {
-            CheckOnClick = true,
-            Checked = _config.TrayAnimationEnabled
-        };
-        _trayAnimMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetTrayAnimationEnabled(_trayAnimMenuItem.Checked));
-        menu.Items.Add(_trayAnimMenuItem);
-
-        _multiBoxMenuItem = new System.Windows.Forms.ToolStripMenuItem("多抽屉独立模式（取消则切回单窗口）")
+        _multiBoxMenuItem = new System.Windows.Forms.ToolStripMenuItem("多抽屉独立模式")
         {
             CheckOnClick = true,
             Checked = _config.MultiBoxMode
         };
         _multiBoxMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetMultiBoxMode(_multiBoxMenuItem.Checked));
-        menu.Items.Add(_multiBoxMenuItem);
+        layoutSub.DropDownItems.Add(_multiBoxMenuItem);
 
-        _lockBoxesMenuItem = new System.Windows.Forms.ToolStripMenuItem("锁定全部抽屉位置（防误拖）")
+        layoutSub.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
+        layoutSub.DropDownItems.Add("立即刷新列表", null, (_, _) => Dispatcher.BeginInvoke(() => { RefreshAllData(); RefreshLeftShortcuts(); }));
+
+        // Keep legacy check-item fields wired for SyncTrayMenuChecks() without cluttering menu
+        _trayAnimMenuItem = new System.Windows.Forms.ToolStripMenuItem("托盘动态香火微动效")
         {
             CheckOnClick = true,
-            Checked = _config.LockAllBoxes
+            Checked = _config.TrayAnimationEnabled
         };
-        _lockBoxesMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetLayoutLocked(_lockBoxesMenuItem.Checked));
-        menu.Items.Add(_lockBoxesMenuItem);
-
+        _trayAnimMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetTrayAnimationEnabled(_trayAnimMenuItem.Checked));
         _edgeAutoHideMenuItem = new System.Windows.Forms.ToolStripMenuItem("单窗口模式：右侧贴边自动隐藏")
         {
             CheckOnClick = true,
             Checked = _config.EdgeAutoHide
         };
         _edgeAutoHideMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => SetEdgeAutoHide(_edgeAutoHideMenuItem.Checked, save: true));
-        menu.Items.Add(_edgeAutoHideMenuItem);
-
         _takeoverMenuItem = new System.Windows.Forms.ToolStripMenuItem("旧版接管模式（隐藏原生桌面）")
         {
             CheckOnClick = true,
             Checked = _config.TakeoverNativeDesktop
         };
         _takeoverMenuItem.Click += (_, _) => Dispatcher.BeginInvoke(() => ApplyTakeoverMode(_takeoverMenuItem.Checked, save: true));
-        menu.Items.Add(_takeoverMenuItem);
+        menu.Items.Add(layoutSub);
+
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        menu.Items.Add("⚙ 设置...", null, (_, _) => Dispatcher.BeginInvoke(() => OpenFloatingDrawer("Settings")));
 
         _autoStartMenuItem = new System.Windows.Forms.ToolStripMenuItem("开机自动启动")
         {
@@ -1952,14 +1976,13 @@ public partial class MainWindow : Window
 
         if (_isElevated)
         {
-            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
             menu.Items.Add("以普通权限重启（修复拖拽发企微）", null, (_, _) => Dispatcher.BeginInvoke(RelaunchAsNonElevated));
         }
 
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("检查更新...", null, (_, _) => Dispatcher.BeginInvoke(async () => await CheckForUpdatesInteractiveAsync()));
         menu.Items.Add($"关于 {AppInfo.AppName} ({AppInfo.Version})...", null, (_, _) => Dispatcher.BeginInvoke(OpenAboutWindow));
-        menu.Items.Add("退出熊猫烧香（自动恢复桌面图标显示）", null, (_, _) => Dispatcher.BeginInvoke(ExitApp));
+        menu.Items.Add("退出熊猫烧香", null, (_, _) => Dispatcher.BeginInvoke(ExitApp));
 
         _trayIcon.ContextMenuStrip = menu;
     }
@@ -3331,13 +3354,27 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private void WallpaperListBox_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    private void WallpaperListBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_isInitializingSettingsUi) return;
+        _wpPressedEntry = null;
         var dep = e.OriginalSource as DependencyObject;
         if (IsInsideButton(dep)) return;
         var lbi = FindListBoxItem(dep);
         if (lbi?.DataContext is WallpaperEntry entry)
+        {
+            _wpPressedEntry = entry;
+        }
+    }
+
+    private void WallpaperListBox_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        var pressed = _wpPressedEntry;
+        _wpPressedEntry = null;
+        if (_isInitializingSettingsUi || pressed == null) return;
+        var dep = e.OriginalSource as DependencyObject;
+        if (IsInsideButton(dep)) return;
+        var lbi = FindListBoxItem(dep);
+        if (lbi?.DataContext is WallpaperEntry entry && ReferenceEquals(entry, pressed))
         {
             WallpaperListBox.SelectedItem = entry;
             ApplyWallpaperEntry(entry);

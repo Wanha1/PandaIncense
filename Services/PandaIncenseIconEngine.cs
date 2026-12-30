@@ -13,12 +13,14 @@ public enum TrayVisualMode
 }
 
 /// <summary>
-/// Minimalist, ultra-clear flat optical-small tray icon engine (v3.7.1):
-/// - Pure 3-layer high-contrast geometry engineered for instant 16/24/32px legibility on Win11 light & dark taskbars:
-///   1) Clean solid cinnabar-red rounded square (#DC2626) — zero borders, zero gloss clutter
-///   2) Crisp pure-white panda head + solid jet-black ears, slanted eyes, and nose — zero outline/glint noise
-///   3) Three bold flat gilded-gold incense sticks (| | |) neatly aligned under the chin with clean ember tips
-/// - Zero GDI handle leaks: all frames pre-rendered once at startup and cloned.
+/// Unified dynamic tray icon engine (v3.7.2 — Option C Warm Gold Guochao):
+/// - Directly composites onto the bright embedded Assets\PandaSanqing_256.png artwork
+///   so EXE icon, Explorer 16-256px, About badge, and Win11 tray icon are 100% unified and never muddy.
+/// - Supersampled 128x128 -> 32x32 HighQualityBicubic with crisp anti-aliased rendering.
+/// - 6 calm frames: subtle warm orange-gold breathing ember tips on the exact 3 incense tips
+/// - 4 reorder-burst frames: clean pulsing cinnabar/gold border ring + bright embers
+/// - 1 quiet hidden-icons frame: gentle cool desaturated tint + crisp #38BDF8 cyan dot
+/// Zero GDI handle leaks: all HICONs are cloned and destroyed once at startup.
 /// </summary>
 public sealed class PandaIncenseIconEngine : IDisposable
 {
@@ -37,19 +39,21 @@ public sealed class PandaIncenseIconEngine : IDisposable
 
     public PandaIncenseIconEngine()
     {
+        using var baseArt = LoadEmbeddedBaseArtwork();
+
         _normalFrames = new Icon[6];
         for (int i = 0; i < _normalFrames.Length; i++)
         {
-            _normalFrames[i] = RenderTrayIcon(frameIndex: i, totalFrames: _normalFrames.Length, mode: TrayVisualMode.NormalWorship);
+            _normalFrames[i] = RenderTrayIcon(baseArt, frameIndex: i, totalFrames: _normalFrames.Length, mode: TrayVisualMode.NormalWorship);
         }
 
         _burstFrames = new Icon[4];
         for (int i = 0; i < _burstFrames.Length; i++)
         {
-            _burstFrames[i] = RenderTrayIcon(frameIndex: i, totalFrames: _burstFrames.Length, mode: TrayVisualMode.ReorderBurst);
+            _burstFrames[i] = RenderTrayIcon(baseArt, frameIndex: i, totalFrames: _burstFrames.Length, mode: TrayVisualMode.ReorderBurst);
         }
 
-        _hiddenFrame = RenderTrayIcon(frameIndex: 0, totalFrames: 1, mode: TrayVisualMode.IconsHiddenQuiet);
+        _hiddenFrame = RenderTrayIcon(baseArt, frameIndex: 0, totalFrames: 1, mode: TrayVisualMode.IconsHiddenQuiet);
     }
 
     public Icon CurrentIcon
@@ -103,15 +107,24 @@ public sealed class PandaIncenseIconEngine : IDisposable
         return _normalFrames[_frameIndex];
     }
 
-    /// <summary>
-    /// Renders the minimalist 3-layer flat panda seal icon at any target size (16, 24, 32, etc.).
-    /// Shared geometry with the 16/24/32px frames embedded in Assets\PandaSanqing.ico.
-    /// </summary>
-    public static Bitmap RenderOpticalSmallBitmap(
-        int outputSize,
-        int frameIndex = 0,
-        int totalFrames = 6,
-        TrayVisualMode mode = TrayVisualMode.NormalWorship)
+    private static Bitmap? LoadEmbeddedBaseArtwork()
+    {
+        try
+        {
+            var uri = new Uri("pack://application:,,,/Assets/PandaSanqing_256.png", UriKind.Absolute);
+            var sri = System.Windows.Application.GetResourceStream(uri);
+            if (sri?.Stream != null)
+            {
+                using var stream = sri.Stream;
+                using var loaded = new Bitmap(stream);
+                return new Bitmap(loaded);
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static Icon RenderTrayIcon(Bitmap? baseArt, int frameIndex, int totalFrames, TrayVisualMode mode)
     {
         using var master = new Bitmap(128, 128, PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(master))
@@ -125,107 +138,79 @@ public sealed class PandaIncenseIconEngine : IDisposable
             double phase = totalFrames > 0 ? (frameIndex / (double)totalFrames) * Math.PI * 2.0 : 0.0;
             bool isHidden = mode == TrayVisualMode.IconsHiddenQuiet;
             bool isBurst = mode == TrayVisualMode.ReorderBurst;
-            float breath = isHidden ? 0.0f : (isBurst ? 1.0f : (float)(0.5 + 0.5 * Math.Sin(phase)));
+            float pulse = isHidden ? 0.0f : (isBurst ? 1.0f : (float)(0.55 + 0.45 * Math.Sin(phase)));
 
-            var sealRect = new RectangleF(4f, 4f, 120f, 120f);
-            using var squircle = RoundedRect(sealRect, 28f);
+            var squircleRect = new RectangleF(2f, 2f, 124f, 124f);
+            using var squircle = RoundedRect(squircleRect, 27f);
 
-            // Layer 1: Clean solid rounded square background
-            Color bgColor = isHidden
-                ? Color.FromArgb(255, 30, 41, 59)   // calm slate (#1E293B)
-                : Color.FromArgb(255, 220, 38, 38); // crisp cinnabar red (#DC2626)
-            using (var bgBrush = new SolidBrush(bgColor))
+            if (baseArt != null)
             {
+                if (isHidden)
+                {
+                    // Gentle cool desaturated slate tone when desktop icons are hidden
+                    var cm = new ColorMatrix(new[]
+                    {
+                        new[] { 0.36f, 0.36f, 0.44f, 0f, 0f },
+                        new[] { 0.38f, 0.40f, 0.48f, 0f, 0f },
+                        new[] { 0.42f, 0.46f, 0.58f, 0f, 0f },
+                        new[] { 0f,    0f,    0f,    0.96f, 0f },
+                        new[] { -0.08f, -0.06f, 0.02f, 0f, 1f }
+                    });
+                    using var ia = new ImageAttributes();
+                    ia.SetColorMatrix(cm);
+                    g.DrawImage(baseArt, new Rectangle(0, 0, 128, 128), 0, 0, baseArt.Width, baseArt.Height, GraphicsUnit.Pixel, ia);
+                }
+                else
+                {
+                    g.DrawImage(baseArt, 0, 0, 128, 128);
+                }
+            }
+            else
+            {
+                using var bgBrush = new SolidBrush(Color.FromArgb(255, 245, 158, 11));
                 g.FillPath(bgBrush, squircle);
             }
 
-            if (isBurst)
-            {
-                Color ringColor = frameIndex % 2 == 0
-                    ? Color.FromArgb(255, 253, 224, 71)
-                    : Color.FromArgb(255, 56, 189, 248);
-                using var ringPen = new Pen(ringColor, 5.5f);
-                g.DrawPath(ringPen, squircle);
-            }
-
-            // Layer 2: Minimalist pure-white panda head + clean solid ink ears, eyes, nose
-            using var inkBrush = new SolidBrush(Color.FromArgb(255, 17, 24, 39)); // #111827
-            using var whiteBrush = new SolidBrush(Color.FromArgb(255, 255, 255, 255));
-
-            // Round ears: diameter 28, centered at (32, 27) and (96, 27)
-            g.FillEllipse(inkBrush, 18f, 13f, 28f, 28f);
-            g.FillEllipse(inkBrush, 82f, 13f, 28f, 28f);
-
-            // Clean white oval face (x=21..107, y=22..84, zero black outline)
-            g.FillEllipse(whiteBrush, 21f, 22f, 86f, 62f);
-
-            if (isHidden)
-            {
-                // Two simple closed-eye arcs
-                using var closedEyePen = new Pen(Color.FromArgb(255, 17, 24, 39), 6.2f)
-                {
-                    StartCap = LineCap.Round,
-                    EndCap = LineCap.Round
-                };
-                g.DrawArc(closedEyePen, 35f, 44f, 19f, 13f, 15f, 150f);
-                g.DrawArc(closedEyePen, 74f, 44f, 19f, 13f, 15f, 150f);
-            }
-            else
-            {
-                // Clean solid slanted eye patches (21x15, ±16°, no white dot noise)
-                var st = g.Save();
-                g.TranslateTransform(45f, 49f);
-                g.RotateTransform(-16f);
-                g.FillEllipse(inkBrush, -10.5f, -7.5f, 21f, 15f);
-                g.Restore(st);
-
-                st = g.Save();
-                g.TranslateTransform(83f, 49f);
-                g.RotateTransform(16f);
-                g.FillEllipse(inkBrush, -10.5f, -7.5f, 21f, 15f);
-                g.Restore(st);
-            }
-
-            // Centered small ink nose (12x7.5 at y=61)
-            g.FillEllipse(inkBrush, 58f, 61f, 12f, 7.5f);
-
-            // Layer 3: Three bold, flat, uncluttered gold incense sticks neatly below the chin
             if (!isHidden)
             {
-                float[] stickX = { 46f, 64f, 82f };
-                float[] topY = { 85f, 80f, 85f };
-                const float bottomY = 113f;
+                // Exact incense ember tip coordinates verified on Option C in 128x128 space
+                float[] tipX = { 54.5f, 64.0f, 73.5f };
+                float[] tipY = { 76.5f, 74.0f, 76.5f };
 
-                using var goldPen = new Pen(Color.FromArgb(255, 253, 224, 71), 7.5f)
-                {
-                    StartCap = LineCap.Round,
-                    EndCap = LineCap.Round
-                };
+                int haloAlpha = Math.Clamp((int)((isBurst ? 190 : 120) * pulse), 0, 255);
+                int coreAlpha = Math.Clamp((int)(180 + 75 * pulse), 0, 255);
+
                 for (int i = 0; i < 3; i++)
                 {
-                    g.DrawLine(goldPen, stickX[i], topY[i], stickX[i], bottomY);
+                    float rHalo = (isBurst ? 7.8f : 5.4f) * (0.75f + 0.32f * pulse);
+                    using (var halo = new SolidBrush(Color.FromArgb(haloAlpha, 255, 130, 32)))
+                        g.FillEllipse(halo, tipX[i] - rHalo, tipY[i] - rHalo, rHalo * 2f, rHalo * 2f);
+
+                    float rCore = isBurst ? 3.2f : 2.3f;
+                    using (var core = new SolidBrush(Color.FromArgb(coreAlpha, 255, 248, 210)))
+                        g.FillEllipse(core, tipX[i] - rCore, tipY[i] - rCore, rCore * 2f, rCore * 2f);
                 }
 
-                // Clean tiny ember dot at each stick tip (subtle pulse, zero muddy halo)
-                int tipGreen = (int)Math.Round(185 + 66 * breath);
-                int tipBlue = (int)Math.Round(90 + 140 * breath);
-                using var tipBrush = new SolidBrush(Color.FromArgb(255, 255, tipGreen, tipBlue));
-                float r = isBurst ? 5.0f : 4.2f;
-                for (int i = 0; i < 3; i++)
+                if (isBurst)
                 {
-                    g.FillEllipse(tipBrush, stickX[i] - r, topY[i] - r - 1.5f, r * 2f, r * 2f);
+                    Color ringColor = frameIndex % 2 == 0
+                        ? Color.FromArgb(255, 220, 38, 38)
+                        : Color.FromArgb(255, 253, 224, 71);
+                    using var burstPen = new Pen(ringColor, 6.0f);
+                    g.DrawPath(burstPen, squircle);
                 }
             }
             else
             {
-                // Single clean cyan dot indicating desktop icons are hidden
-                using var dotBrush = new SolidBrush(Color.FromArgb(255, 56, 189, 248)); // #38BDF8
-                g.FillEllipse(dotBrush, 86f, 86f, 24f, 24f);
+                // Clean cyan indicator dot for "desktop icons hidden" state
+                using var ringBrush = new SolidBrush(Color.FromArgb(245, 15, 23, 42));
+                using var dotBrush = new SolidBrush(Color.FromArgb(255, 56, 189, 248));
+                g.FillEllipse(ringBrush, 82f, 82f, 42f, 42f);
+                g.FillEllipse(dotBrush, 89f, 89f, 28f, 28f);
             }
         }
 
-        int sz = Math.Max(16, outputSize);
-        var finalBmp = new Bitmap(sz, sz, PixelFormat.Format32bppArgb);
+        using var finalBmp = new Bitmap(32, 32, PixelFormat.Format32bppArgb);
         using (var g2 = Graphics.FromImage(finalBmp))
         {
             g2.SmoothingMode = SmoothingMode.HighQuality;
@@ -233,14 +218,9 @@ public sealed class PandaIncenseIconEngine : IDisposable
             g2.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g2.CompositingQuality = CompositingQuality.HighQuality;
             g2.Clear(Color.Transparent);
-            g2.DrawImage(master, 0, 0, sz, sz);
+            g2.DrawImage(master, 0, 0, 32, 32);
         }
-        return finalBmp;
-    }
 
-    private static Icon RenderTrayIcon(int frameIndex, int totalFrames, TrayVisualMode mode)
-    {
-        using var finalBmp = RenderOpticalSmallBitmap(32, frameIndex, totalFrames, mode);
         IntPtr hIcon = finalBmp.GetHicon();
         try
         {
