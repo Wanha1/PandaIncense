@@ -13,12 +13,12 @@ public enum TrayVisualMode
 }
 
 /// <summary>
-/// Pre-rendered zero-leak optical-small dynamic tray icon engine (v3.7.0 国潮朱砂印章底):
-/// - Dedicated high-contrast silhouette designed specifically for 16/24/32px Win11 taskbar & tray readability:
-///   vivid cinnabar-red rounded seal + bright gilded-gold inner border + bold pure-white panda head + 3 glowing gold incense sticks.
-/// - Supersampled 128x128 -> 32x32 HighQualityBicubic for razor-sharp HiDPI rendering on both light and dark taskbars.
-/// - Large app surfaces (AboutWindow, Settings, Explorer 48-256px) continue to use the rich Cyber-Taoist illustration.
-/// - All HICONs are cloned and destroyed once at startup; runtime ticking allocates zero GDI handles.
+/// Minimalist, ultra-clear flat optical-small tray icon engine (v3.7.1):
+/// - Pure 3-layer high-contrast geometry engineered for instant 16/24/32px legibility on Win11 light & dark taskbars:
+///   1) Clean solid cinnabar-red rounded square (#DC2626) — zero borders, zero gloss clutter
+///   2) Crisp pure-white panda head + solid jet-black ears, slanted eyes, and nose — zero outline/glint noise
+///   3) Three bold flat gilded-gold incense sticks (| | |) neatly aligned under the chin with clean ember tips
+/// - Zero GDI handle leaks: all frames pre-rendered once at startup and cloned.
 /// </summary>
 public sealed class PandaIncenseIconEngine : IDisposable
 {
@@ -104,8 +104,8 @@ public sealed class PandaIncenseIconEngine : IDisposable
     }
 
     /// <summary>
-    /// Renders the high-contrast "国潮朱砂印章底" optical-small icon at any target size (16, 24, 32, etc.).
-    /// Shared design with the 16/24/32px frames embedded inside Assets\PandaSanqing.ico.
+    /// Renders the minimalist 3-layer flat panda seal icon at any target size (16, 24, 32, etc.).
+    /// Shared geometry with the 16/24/32px frames embedded in Assets\PandaSanqing.ico.
     /// </summary>
     public static Bitmap RenderOpticalSmallBitmap(
         int outputSize,
@@ -125,172 +125,102 @@ public sealed class PandaIncenseIconEngine : IDisposable
             double phase = totalFrames > 0 ? (frameIndex / (double)totalFrames) * Math.PI * 2.0 : 0.0;
             bool isHidden = mode == TrayVisualMode.IconsHiddenQuiet;
             bool isBurst = mode == TrayVisualMode.ReorderBurst;
-            float pulse = isHidden ? 0.0f : (isBurst ? 1.0f : (float)(0.62 + 0.38 * Math.Sin(phase)));
+            float breath = isHidden ? 0.0f : (isBurst ? 1.0f : (float)(0.5 + 0.5 * Math.Sin(phase)));
 
             var sealRect = new RectangleF(4f, 4f, 120f, 120f);
-            using var squircle = RoundedRect(sealRect, 26f);
+            using var squircle = RoundedRect(sealRect, 28f);
 
-            // 1. Seal background: vivid cinnabar-red (Normal/Burst) or deep obsidian-slate (Quiet/Hidden)
-            if (isHidden)
+            // Layer 1: Clean solid rounded square background
+            Color bgColor = isHidden
+                ? Color.FromArgb(255, 30, 41, 59)   // calm slate (#1E293B)
+                : Color.FromArgb(255, 220, 38, 38); // crisp cinnabar red (#DC2626)
+            using (var bgBrush = new SolidBrush(bgColor))
             {
-                using var bgBrush = new LinearGradientBrush(
-                    new PointF(0, 0), new PointF(128, 128),
-                    Color.FromArgb(255, 30, 41, 59),
-                    Color.FromArgb(255, 11, 18, 32));
                 g.FillPath(bgBrush, squircle);
             }
-            else
-            {
-                using var bgBrush = new LinearGradientBrush(
-                    new PointF(4, 4), new PointF(124, 124),
-                    isBurst ? Color.FromArgb(255, 244, 63, 94) : Color.FromArgb(255, 239, 35, 60),
-                    isBurst ? Color.FromArgb(255, 185, 28, 28) : Color.FromArgb(255, 153, 27, 27));
-                g.FillPath(bgBrush, squircle);
 
-                // Subtle top-left gloss on the cinnabar seal for crisp jewel-like depth
-                using var topGloss = new LinearGradientBrush(
-                    new PointF(0, 4), new PointF(0, 56),
-                    Color.FromArgb(62, 255, 255, 255),
-                    Color.FromArgb(0, 255, 255, 255));
-                using var glossClip = RoundedRect(new RectangleF(6f, 6f, 116f, 52f), 22f);
-                g.FillPath(topGloss, glossClip);
+            if (isBurst)
+            {
+                Color ringColor = frameIndex % 2 == 0
+                    ? Color.FromArgb(255, 253, 224, 71)
+                    : Color.FromArgb(255, 56, 189, 248);
+                using var ringPen = new Pen(ringColor, 5.5f);
+                g.DrawPath(ringPen, squircle);
             }
 
-            // 2. Crisp high-contrast border (pops unmistakably on BOTH light & dark Win11 taskbars)
-            Color borderColor = isHidden
-                ? Color.FromArgb(255, 56, 189, 248)
-                : isBurst
-                    ? (frameIndex % 2 == 0 ? Color.FromArgb(255, 253, 224, 71) : Color.FromArgb(255, 34, 211, 238))
-                    : Color.FromArgb(255, 253, 224, 71);
-            using (var borderPen = new Pen(borderColor, isBurst ? 7.0f : 5.5f))
-            {
-                g.DrawPath(borderPen, squircle);
-            }
+            // Layer 2: Minimalist pure-white panda head + clean solid ink ears, eyes, nose
+            using var inkBrush = new SolidBrush(Color.FromArgb(255, 17, 24, 39)); // #111827
+            using var whiteBrush = new SolidBrush(Color.FromArgb(255, 255, 255, 255));
 
-            // 3. Bold pure-white panda head silhouette + jet-black ears (occupies ~72% of seal)
-            using (var inkBrush = new SolidBrush(Color.FromArgb(255, 15, 23, 42)))
-            {
-                // Left & right round ears
-                g.FillEllipse(inkBrush, 17f, 13f, 30f, 30f);
-                g.FillEllipse(inkBrush, 81f, 13f, 30f, 30f);
-            }
+            // Round ears: diameter 28, centered at (32, 27) and (96, 27)
+            g.FillEllipse(inkBrush, 18f, 13f, 28f, 28f);
+            g.FillEllipse(inkBrush, 82f, 13f, 28f, 28f);
 
-            // Slight dark rim behind white head to keep contrast surgical
-            var faceRect = new RectangleF(20f, 23f, 88f, 70f);
-            using (var whiteBrush = new SolidBrush(Color.FromArgb(255, 255, 255, 255)))
-            using (var outlinePen = new Pen(Color.FromArgb(255, 17, 24, 39), 4.0f))
-            {
-                g.FillEllipse(whiteBrush, faceRect);
-                g.DrawEllipse(outlinePen, faceRect);
-            }
+            // Clean white oval face (x=21..107, y=22..84, zero black outline)
+            g.FillEllipse(whiteBrush, 21f, 22f, 86f, 62f);
 
-            // 4. Eyes & Nose
             if (isHidden)
             {
-                // Calm meditating closed eyes
-                using var eyePen = new Pen(Color.FromArgb(255, 15, 23, 42), 7.0f)
+                // Two simple closed-eye arcs
+                using var closedEyePen = new Pen(Color.FromArgb(255, 17, 24, 39), 6.2f)
                 {
                     StartCap = LineCap.Round,
                     EndCap = LineCap.Round
                 };
-                g.DrawArc(eyePen, 34f, 44f, 20f, 16f, 15f, 150f);
-                g.DrawArc(eyePen, 74f, 44f, 20f, 16f, 15f, 150f);
+                g.DrawArc(closedEyePen, 35f, 44f, 19f, 13f, 15f, 150f);
+                g.DrawArc(closedEyePen, 74f, 44f, 19f, 13f, 15f, 150f);
             }
             else
             {
-                // Bold slanted panda eye patches
-                using (var patchBrush = new SolidBrush(Color.FromArgb(255, 15, 23, 42)))
-                {
-                    var st = g.Save();
-                    g.TranslateTransform(44f, 52f);
-                    g.RotateTransform(-18f);
-                    g.FillEllipse(patchBrush, -13f, -10.5f, 26f, 21f);
-                    g.Restore(st);
+                // Clean solid slanted eye patches (21x15, ±16°, no white dot noise)
+                var st = g.Save();
+                g.TranslateTransform(45f, 49f);
+                g.RotateTransform(-16f);
+                g.FillEllipse(inkBrush, -10.5f, -7.5f, 21f, 15f);
+                g.Restore(st);
 
-                    st = g.Save();
-                    g.TranslateTransform(84f, 52f);
-                    g.RotateTransform(18f);
-                    g.FillEllipse(patchBrush, -13f, -10.5f, 26f, 21f);
-                    g.Restore(st);
-                }
-
-                // Bright white eye highlights (friendly, alive, prevents skull look at 16px)
-                using var glintBrush = new SolidBrush(Color.FromArgb(255, 255, 255, 255));
-                g.FillEllipse(glintBrush, 41.5f, 46.5f, 7.5f, 7.5f);
-                g.FillEllipse(glintBrush, 80.5f, 46.5f, 7.5f, 7.5f);
+                st = g.Save();
+                g.TranslateTransform(83f, 49f);
+                g.RotateTransform(16f);
+                g.FillEllipse(inkBrush, -10.5f, -7.5f, 21f, 15f);
+                g.Restore(st);
             }
 
-            // Bold centered nose
-            using (var noseBrush = new SolidBrush(Color.FromArgb(255, 15, 23, 42)))
-            {
-                g.FillEllipse(noseBrush, 56f, 61f, 16f, 10.5f);
-            }
+            // Centered small ink nose (12x7.5 at y=61)
+            g.FillEllipse(inkBrush, 58f, 61f, 12f, 7.5f);
 
-            // 5. Three bold gilded-gold incense sticks (|||) or quiet cyan dot
+            // Layer 3: Three bold, flat, uncluttered gold incense sticks neatly below the chin
             if (!isHidden)
             {
-                float drift = (float)(Math.Sin(phase) * 3.0);
+                float[] stickX = { 46f, 64f, 82f };
+                float[] topY = { 85f, 80f, 85f };
+                const float bottomY = 113f;
 
-                // Subtle rising cyan spirit smoke wisps flanking the upper ears (stay clear of eyes)
-                using (var smokePen = new Pen(Color.FromArgb((int)((isBurst ? 225 : 175) * pulse), 103, 232, 249), isBurst ? 5.2f : 4.2f)
+                using var goldPen = new Pen(Color.FromArgb(255, 253, 224, 71), 7.5f)
                 {
                     StartCap = LineCap.Round,
                     EndCap = LineCap.Round
-                })
-                {
-                    g.DrawBezier(smokePen, 26f, 77f, 16f + drift, 67f, 18f - drift, 56f, 14f, 46f);
-                    g.DrawBezier(smokePen, 102f, 77f, 112f - drift, 67f, 110f + drift, 56f, 114f, 46f);
-                }
-
-                float[] stickX = { 44f, 64f, 84f };
-                float[] tipY = { 79f, 73f, 79f };
-                const float bottomY = 117f;
-
-                // Dark espresso backing shadow makes bright gold sticks pop over the white chin
-                using (var shadowPen = new Pen(Color.FromArgb(230, 69, 26, 3), 11.5f)
-                {
-                    StartCap = LineCap.Round,
-                    EndCap = LineCap.Round
-                })
-                {
-                    for (int i = 0; i < 3; i++)
-                    {
-                        g.DrawLine(shadowPen, stickX[i], tipY[i] + 3f, stickX[i], bottomY);
-                    }
-                }
-
-                // Bright gilded-gold incense shafts
-                using (var goldPen = new Pen(Color.FromArgb(255, 253, 224, 71), 6.8f)
-                {
-                    StartCap = LineCap.Round,
-                    EndCap = LineCap.Round
-                })
-                {
-                    for (int i = 0; i < 3; i++)
-                    {
-                        g.DrawLine(goldPen, stickX[i], tipY[i] + 3f, stickX[i], bottomY);
-                    }
-                }
-
-                // Glowing incense ember tips
+                };
                 for (int i = 0; i < 3; i++)
                 {
-                    float rHalo = (isBurst ? 11.5f : 9.0f) * (0.85f + 0.22f * pulse);
-                    using (var halo = new SolidBrush(Color.FromArgb((int)(195 * pulse), 251, 146, 60)))
-                        g.FillEllipse(halo, stickX[i] - rHalo, tipY[i] - rHalo, rHalo * 2f, rHalo * 2f);
+                    g.DrawLine(goldPen, stickX[i], topY[i], stickX[i], bottomY);
+                }
 
-                    float rCore = isBurst ? 5.6f : 4.8f;
-                    using (var ember = new SolidBrush(Color.FromArgb(255, 255, 251, 235)))
-                        g.FillEllipse(ember, stickX[i] - rCore, tipY[i] - rCore, rCore * 2f, rCore * 2f);
+                // Clean tiny ember dot at each stick tip (subtle pulse, zero muddy halo)
+                int tipGreen = (int)Math.Round(185 + 66 * breath);
+                int tipBlue = (int)Math.Round(90 + 140 * breath);
+                using var tipBrush = new SolidBrush(Color.FromArgb(255, 255, tipGreen, tipBlue));
+                float r = isBurst ? 5.0f : 4.2f;
+                for (int i = 0; i < 3; i++)
+                {
+                    g.FillEllipse(tipBrush, stickX[i] - r, topY[i] - r - 1.5f, r * 2f, r * 2f);
                 }
             }
             else
             {
-                // Quiet cyan badge dot indicating desktop icons are hidden
-                using var ringBrush = new SolidBrush(Color.FromArgb(255, 11, 18, 32));
-                using var dotBrush = new SolidBrush(Color.FromArgb(255, 34, 211, 238));
-                g.FillEllipse(ringBrush, 80f, 80f, 44f, 44f);
-                g.FillEllipse(dotBrush, 89f, 89f, 26f, 26f);
+                // Single clean cyan dot indicating desktop icons are hidden
+                using var dotBrush = new SolidBrush(Color.FromArgb(255, 56, 189, 248)); // #38BDF8
+                g.FillEllipse(dotBrush, 86f, 86f, 24f, 24f);
             }
         }
 

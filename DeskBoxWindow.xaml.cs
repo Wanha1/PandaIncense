@@ -91,7 +91,9 @@ public partial class DeskBoxWindow : Window
     private double _cachedDpiY = 1.0;
 
     private System.Windows.Point _fileDragStartPoint;
+    private bool _canStartFileDrag;
     private bool _isDraggingFilesOut;
+    private bool _isModalDialogOpen;
     private bool _deferSingleSelectOnMouseUp;
     private FileEntry? _deferredClickItem;
     private bool _isApplyingBounds;
@@ -102,6 +104,7 @@ public partial class DeskBoxWindow : Window
     private int _edgeHotzoneHits;
 
     public DeskBoxConfig BoxConfig { get; }
+    public IReadOnlyList<FileEntry> GetCachedItems() => _itemsCache;
 
     public DeskBoxWindow(MainWindow host, DeskBoxConfig config)
     {
@@ -867,6 +870,7 @@ public partial class DeskBoxWindow : Window
                         UpdateEdgeHintBars();
                         UpdateResizeGrips();
                         SetBlurState(false);
+                        _host.NotifyDrawerHiddenForTrim();
                     }
                 });
         }
@@ -915,7 +919,7 @@ public partial class DeskBoxWindow : Window
 
     private void ScheduleOrRunAutoCollapse()
     {
-        if (_isPeeking || _isDraggingHeader || _isDraggingFilesOut || _isResizing) return;
+        if (_isModalDialogOpen || _isPeeking || _isDraggingHeader || _isDraggingFilesOut || _isResizing) return;
         if (_isAnimatingBounds && _animExpanding) return;
         if (SearchBox.IsFocused) return;
         if (FileListBox.ContextMenu?.IsOpen == true || HeaderBar.ContextMenu?.IsOpen == true) return;
@@ -1095,7 +1099,7 @@ public partial class DeskBoxWindow : Window
 
     public void ProbeCursorTick(int rawX, int rawY, ref bool? fullscreenCache)
     {
-        if ((!IsVisible && !_isEdgeHidden) || _isPeeking || _isDraggingHeader || _isDraggingFilesOut) return;
+        if (_isModalDialogOpen || (!IsVisible && !_isEdgeHidden) || _isPeeking || _isDraggingHeader || _isDraggingFilesOut) return;
 
         bool isEdgeMode = BoxConfig.EdgeDockMode is "Top" or "Right";
         bool isRollUpExpanded = !isEdgeMode && BoxConfig.AutoRollUpOnLeave && !BoxConfig.IsRolledUp;
@@ -1189,7 +1193,7 @@ public partial class DeskBoxWindow : Window
 
     private void TryAutoCollapseOnLeave()
     {
-        if (IsMouseOver || IsCursorInsideWindowBounds(6.0) || _isPeeking || _isDraggingHeader || _isDraggingFilesOut || SearchBox.IsFocused) return;
+        if (_isModalDialogOpen || IsMouseOver || IsCursorInsideWindowBounds(6.0) || _isPeeking || _isDraggingHeader || _isDraggingFilesOut || SearchBox.IsFocused) return;
         if (FileListBox.ContextMenu?.IsOpen == true || HeaderBar.ContextMenu?.IsOpen == true) return;
 
         if (BoxConfig.EdgeDockMode is "Top" or "Right")
@@ -1618,7 +1622,19 @@ public partial class DeskBoxWindow : Window
         dlg.Content = sp;
         dlg.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
 
-        if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(tb.Text))
+        _isModalDialogOpen = true;
+        _leaveTimer.Stop();
+        bool confirmed;
+        try
+        {
+            confirmed = dlg.ShowDialog() == true;
+        }
+        finally
+        {
+            _isModalDialogOpen = false;
+        }
+
+        if (confirmed && !string.IsNullOrWhiteSpace(tb.Text))
         {
             BoxConfig.Title = tb.Text.Trim();
             Title = BoxConfig.Title;
@@ -1953,7 +1969,18 @@ public partial class DeskBoxWindow : Window
 
     private void FileList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (FileListBox.SelectedItem is FileEntry fe) _host.OpenEntryPublic(fe);
+        var dep = e.OriginalSource as DependencyObject;
+        if (IsInsideButton(dep)) return;
+        var lbi = FindListBoxItem(dep);
+        if (lbi?.DataContext is FileEntry fe) _host.OpenEntryPublic(fe);
+    }
+
+    private void FileList_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (FindListBoxItem(e.OriginalSource as DependencyObject) == null)
+        {
+            FileListBox.SelectedItems.Clear();
+        }
     }
 
     private void ViewModeBtn_Click(object sender, RoutedEventArgs e)
@@ -1988,7 +2015,18 @@ public partial class DeskBoxWindow : Window
     private void PromptRenameSelectedEntry()
     {
         if (FileListBox.SelectedItem is not FileEntry fe) return;
-        if (_host.PromptRenameEntry(fe))
+        _isModalDialogOpen = true;
+        _leaveTimer.Stop();
+        bool renamed;
+        try
+        {
+            renamed = _host.PromptRenameEntry(fe);
+        }
+        finally
+        {
+            _isModalDialogOpen = false;
+        }
+        if (renamed)
         {
             if (BoxConfig.Kind == "Folder") RefreshCustomFolderData();
             else _host.RefreshAllDataPublic();
@@ -2002,7 +2040,19 @@ public partial class DeskBoxWindow : Window
             : BoxConfig.Kind == "Folder" ? BoxConfig.FolderPath : null;
         if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir)) return;
 
-        if (_host.PromptCreateNewFolderIn(targetDir, out string createdName))
+        _isModalDialogOpen = true;
+        _leaveTimer.Stop();
+        bool created;
+        string createdName;
+        try
+        {
+            created = _host.PromptCreateNewFolderIn(targetDir, out createdName);
+        }
+        finally
+        {
+            _isModalDialogOpen = false;
+        }
+        if (created)
         {
             FooterHint.Text = $"已新建文件夹：{createdName}";
             if (BoxConfig.Kind == "Folder") RefreshCustomFolderData();
@@ -2099,15 +2149,20 @@ public partial class DeskBoxWindow : Window
         if (SearchBox.IsFocused) Keyboard.ClearFocus();
         _fileDragStartPoint = e.GetPosition(null);
         _isDraggingFilesOut = false;
+        _canStartFileDrag = false;
         _deferSingleSelectOnMouseUp = false;
         _deferredClickItem = null;
 
+        var dep = e.OriginalSource as DependencyObject;
+        if (IsInsideButton(dep)) return;
+        var lbi = FindListBoxItem(dep);
+        if (lbi == null) return;
+        _canStartFileDrag = true;
+
         if (FileListBox.SelectedItems.Count > 1 && Keyboard.Modifiers == ModifierKeys.None)
         {
-            var lbi = FindListBoxItem(e.OriginalSource as DependencyObject);
-            if (lbi != null && lbi.IsSelected && lbi.DataContext is FileEntry fe)
+            if (lbi.IsSelected && lbi.DataContext is FileEntry fe)
             {
-                if (IsInsideButton(e.OriginalSource as DependencyObject)) return;
                 _deferSingleSelectOnMouseUp = true;
                 _deferredClickItem = fe;
                 e.Handled = true;
@@ -2122,13 +2177,14 @@ public partial class DeskBoxWindow : Window
             FileListBox.SelectedItems.Clear();
             FileListBox.SelectedItem = _deferredClickItem;
         }
+        _canStartFileDrag = false;
         _deferSingleSelectOnMouseUp = false;
         _deferredClickItem = null;
     }
 
     private void FileList_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (e.LeftButton != MouseButtonState.Pressed || _isDraggingFilesOut) return;
+        if (e.LeftButton != MouseButtonState.Pressed || _isDraggingFilesOut || !_canStartFileDrag) return;
 
         var diff = _fileDragStartPoint - e.GetPosition(null);
         if (Math.Abs(diff.X) < SystemParameters.MinimumHorizontalDragDistance &&
@@ -2154,6 +2210,7 @@ public partial class DeskBoxWindow : Window
         finally
         {
             _isDraggingFilesOut = false;
+            _canStartFileDrag = false;
         }
     }
 
@@ -2225,7 +2282,16 @@ public partial class DeskBoxWindow : Window
                     }
                     if (moveMode)
                     {
-                        Directory.Move(src, dest);
+                        try
+                        {
+                            Directory.Move(src, dest);
+                        }
+                        catch (IOException)
+                        {
+                            // Cross-volume directory move fallback
+                            CopyDirectoryRecursive(src, dest);
+                            Directory.Delete(src, recursive: true);
+                        }
                         done++;
                     }
                     else

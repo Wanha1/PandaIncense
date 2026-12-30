@@ -155,7 +155,7 @@
                                 </StackPanel>
 
                                 <Button Grid.Column="2" Content="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5"
-                                        Tag="{Binding}" ToolTip="快速预览 (Ctrl+Space)" Visibility="{Binding PreviewBtnVisibility}"
+                                        Tag="{Binding}" ToolTip="快速预览 (Alt+P / F3)" Visibility="{Binding PreviewBtnVisibility}"
                                         Background="{DynamicResource SubtleBgBrush}" Foreground="{DynamicResource TextSecondaryBrush}"
                                         BorderThickness="0" Width="26" Height="26" Cursor="Hand"
                                         Click="ItemPreviewBtn_Click">
@@ -180,7 +180,7 @@
 
                 <!-- Footer Hints -->
                 <Border Grid.Row="3" BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="2,6,2,0">
-                    <TextBlock Text="↑↓ 选择 · Enter 打开 · Ctrl+Space 预览 · Ctrl+C 复制 · 可直接拖出发送企微/微信 · Tab 切范围 · Esc 关闭"
+                    <TextBlock Text="↑↓ 选择 · Enter 打开 · Alt+P / F3 预览 · Ctrl+C 复制 · 可直接拖出发送企微/微信 · Tab 切范围 · Esc 关闭"
                                FontSize="10.2" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
                 </Border>
             </Grid>

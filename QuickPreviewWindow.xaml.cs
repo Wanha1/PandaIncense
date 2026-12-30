@@ -42,6 +42,7 @@ public partial class QuickPreviewWindow : Window
         FooterPath.Text = $"{entry.FullPath}   ·   空格 / Esc 关闭";
 
         LoadPreview(entry);
+        WindowStartupLocation = WindowStartupLocation.Manual;
     }
 
     public QuickPreviewWindow(
@@ -57,9 +58,10 @@ public partial class QuickPreviewWindow : Window
         _onApplyWallpaper = onApplyWallpaper;
         _onToggleFavorite = onToggleFavorite;
 
-        var wa = SystemParameters.WorkArea;
+        var wa = GetCursorMonitorWorkAreaDips();
         Width = Math.Min(980, Math.Max(680, wa.Width * 0.84));
         Height = Math.Min(660, Math.Max(480, wa.Height * 0.84));
+        WindowStartupLocation = WindowStartupLocation.Manual;
 
         TitleText.Text = wallpaper.Title;
         FileIconImg.Source = IconHelper.GetIcon(wallpaper.FullPath, isDirectory: false, targetSize: 24);
@@ -71,6 +73,47 @@ public partial class QuickPreviewWindow : Window
         WpApplyBtn.IsEnabled = !wallpaper.IsCurrent;
 
         LoadWallpaperPreview(wallpaper);
+    }
+
+    private static Rect GetCursorMonitorWorkAreaDips()
+    {
+        try
+        {
+            var scr = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+            var waPx = scr.WorkingArea;
+            double sx = 1.0, sy = 1.0;
+            using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero))
+            {
+                if (g.DpiX > 0) sx = g.DpiX / 96.0;
+                if (g.DpiY > 0) sy = g.DpiY / 96.0;
+            }
+            return new Rect(waPx.Left / sx, waPx.Top / sy, waPx.Width / sx, waPx.Height / sy);
+        }
+        catch
+        {
+            return SystemParameters.WorkArea;
+        }
+    }
+
+    private void CenterOnCursorMonitor()
+    {
+        var wa = GetCursorMonitorWorkAreaDips();
+        try
+        {
+            var src = PresentationSource.FromVisual(this);
+            if (src?.CompositionTarget != null)
+            {
+                var scr = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+                var waPx = scr.WorkingArea;
+                var fromDev = src.CompositionTarget.TransformFromDevice;
+                var tl = fromDev.Transform(new System.Windows.Point(waPx.Left, waPx.Top));
+                var br = fromDev.Transform(new System.Windows.Point(waPx.Right, waPx.Bottom));
+                wa = new Rect(tl, br);
+            }
+        }
+        catch { }
+        Left = wa.Left + Math.Max(10, (wa.Width - Width) / 2.0);
+        Top = wa.Top + Math.Max(10, (wa.Height - Height) / 2.0);
     }
 
     private void LoadWallpaperPreview(WallpaperEntry wp)
@@ -123,6 +166,7 @@ public partial class QuickPreviewWindow : Window
     {
         base.OnSourceInitialized(e);
         BackdropHelper.ApplyWin11Acrylic(this, _darkTheme);
+        CenterOnCursorMonitor();
     }
 
     private void LoadPreview(FileEntry entry)

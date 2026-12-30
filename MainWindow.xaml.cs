@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
@@ -45,6 +46,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _trayAnimTimer;
     private readonly DispatcherTimer _memoryTrimTimer;
     private readonly DispatcherTimer _autoRuleTimer;
+    private readonly ConcurrentQueue<string> _pendingAutoRuleFiles = new();
     private readonly bool _isElevated;
     private bool _isSessionLocked;
     private int _trayAnimTickCount;
@@ -104,6 +106,7 @@ public partial class MainWindow : Window
     private string _activeSubFilter = "ALL";
     private bool _isDarkTheme;
     private System.Windows.Point _dragStartPoint;
+    private bool _canStartDragOut;
     private bool _isDraggingOut;
     private bool _deferSingleSelectOnMouseUp;
     private FileEntry? _deferredClickItem;
@@ -179,12 +182,23 @@ public partial class MainWindow : Window
             NativeDesktopService.TrimProcessWorkingSet();
         };
 
-        _autoRuleTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1300) };
+        _autoRuleTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1500) };
         _autoRuleTimer.Tick += (_, _) =>
         {
             _autoRuleTimer.Stop();
-            if (_isExiting || !_config.AutoApplyRulesOnNewDesktopFile || _config.ClassificationRules.Count == 0) return;
-            var (moved, _, _) = DesktopRuleService.ApplyRulesToDesktop(_config.ClassificationRules, dryRun: false);
+            if (_isExiting || !_config.AutoApplyRulesOnNewDesktopFile || _config.ClassificationRules.Count == 0)
+            {
+                while (_pendingAutoRuleFiles.TryDequeue(out _)) { }
+                return;
+            }
+            int moved = 0;
+            var seenBatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (_pendingAutoRuleFiles.TryDequeue(out var fp))
+            {
+                if (!seenBatch.Add(fp)) continue;
+                var res = DesktopRuleService.ApplyRulesToSingleFile(fp, _config.ClassificationRules);
+                if (res.Moved) moved++;
+            }
             if (moved > 0)
             {
                 RefreshDesktopData();
@@ -228,14 +242,13 @@ public partial class MainWindow : Window
         };
 
         _aggregator.RecentChanged += () => Dispatcher.BeginInvoke(RefreshRecentData);
-        _aggregator.DesktopChanged += () => Dispatcher.BeginInvoke(() =>
+        _aggregator.DesktopChanged += () => Dispatcher.BeginInvoke(RefreshDesktopData);
+        _aggregator.DesktopFileCreated += fp => Dispatcher.BeginInvoke(() =>
         {
-            RefreshDesktopData();
-            if (_config.AutoApplyRulesOnNewDesktopFile && _config.ClassificationRules.Count > 0)
-            {
-                _autoRuleTimer.Stop();
-                _autoRuleTimer.Start();
-            }
+            if (!_config.AutoApplyRulesOnNewDesktopFile || _config.ClassificationRules.Count == 0) return;
+            _pendingAutoRuleFiles.Enqueue(fp);
+            _autoRuleTimer.Stop();
+            _autoRuleTimer.Start();
         });
         _aggregator.DownloadsChanged += () => Dispatcher.BeginInvoke(RefreshDownloadsData);
         _aggregator.ShortcutsChanged += () => Dispatcher.BeginInvoke(() =>
@@ -2010,7 +2023,11 @@ public partial class MainWindow : Window
             ReorderNativeDesktopNow,
             () => UpdateService.CheckForUpdatesAsync(_config),
             (upd, onProgress) => UpdateService.PrepareAndLaunchHotUpdateAsync(upd, () => Dispatcher.BeginInvoke(ExitApp), onProgress));
-        _aboutWindow.Closed += (_, _) => _aboutWindow = null;
+        _aboutWindow.Closed += (_, _) =>
+        {
+            _aboutWindow = null;
+            ScheduleMemoryTrim(2200);
+        };
         _aboutWindow.Show();
         _aboutWindow.Activate();
     }
@@ -2756,7 +2773,11 @@ public partial class MainWindow : Window
         }
 
         var win = new QuickPreviewWindow(fe, _isDarkTheme);
-        win.Closed += (_, _) => { if (ReferenceEquals(_activePreviewWindow, win)) _activePreviewWindow = null; };
+        win.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activePreviewWindow, win)) _activePreviewWindow = null;
+            ScheduleMemoryTrim(2200);
+        };
         _activePreviewWindow = win;
         win.Show();
     }
@@ -3258,7 +3279,10 @@ public partial class MainWindow : Window
         SetStatus("正在同步 Bing 每日 UHD 并执行去重与本地内测扫描...");
         try
         {
-            var bingRes = await _wallpapers.SyncBingDailyAsync(8, currentWallpaperPath: _config.CurrentWallpaperPath);
+            var bingRes = await _wallpapers.SyncBingDailyAsync(
+                8,
+                currentWallpaperPath: _config.CurrentWallpaperPath,
+                protectedPaths: _config.FavoriteWallpaperPaths);
             if (!string.IsNullOrWhiteSpace(bingRes.ReplacementWallpaperPath))
             {
                 _config.CurrentWallpaperPath = bingRes.ReplacementWallpaperPath;
@@ -3307,15 +3331,25 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private void WallpaperListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void WallpaperListBox_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         if (_isInitializingSettingsUi) return;
-        if (WallpaperListBox.SelectedItem is WallpaperEntry entry)
+        var dep = e.OriginalSource as DependencyObject;
+        if (IsInsideButton(dep)) return;
+        var lbi = FindListBoxItem(dep);
+        if (lbi?.DataContext is WallpaperEntry entry)
         {
+            WallpaperListBox.SelectedItem = entry;
             ApplyWallpaperEntry(entry);
-            _isInitializingSettingsUi = true;
-            try { WallpaperListBox.SelectedItem = null; }
-            finally { _isInitializingSettingsUi = false; }
+        }
+    }
+
+    private void WallpaperListBox_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var lbi = FindListBoxItem(e.OriginalSource as DependencyObject);
+        if (lbi?.DataContext is WallpaperEntry entry)
+        {
+            WallpaperListBox.SelectedItem = entry;
         }
     }
 
@@ -3324,6 +3358,7 @@ public partial class MainWindow : Window
         e.Handled = true;
         if (sender is System.Windows.Controls.Button btn && btn.Tag is WallpaperEntry entry)
         {
+            WallpaperListBox.SelectedItem = entry;
             PreviewWallpaperEntry(entry);
         }
     }
@@ -3348,7 +3383,11 @@ public partial class MainWindow : Window
         }
 
         var win = new QuickPreviewWindow(entry, _isDarkTheme, ApplyWallpaperEntry, ToggleWallpaperFavorite);
-        win.Closed += (_, _) => { if (ReferenceEquals(_activePreviewWindow, win)) _activePreviewWindow = null; };
+        win.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activePreviewWindow, win)) _activePreviewWindow = null;
+            ScheduleMemoryTrim(2200);
+        };
         _activePreviewWindow = win;
         win.Show();
     }
@@ -3712,6 +3751,7 @@ public partial class MainWindow : Window
         win.Closed += (_, _) =>
         {
             if (ReferenceEquals(_quickSearchWindow, win)) _quickSearchWindow = null;
+            ScheduleMemoryTrim(2200);
         };
         _quickSearchWindow = win;
         win.Show();
@@ -3779,6 +3819,15 @@ public partial class MainWindow : Window
         AddFiles(_desktopCache, "Desktop");
         AddFiles(_downloadsCache, "Downloads");
 
+        // Include items cached inside user-created custom folder drawers
+        foreach (var box in _boxWindows)
+        {
+            if (box.BoxConfig.Kind == "Folder")
+            {
+                AddFiles(box.GetCachedItems(), "Desktop");
+            }
+        }
+
         // Pinned items that might live outside standard buckets
         if (_config.PinnedPaths.Count > 0)
         {
@@ -3832,6 +3881,7 @@ public partial class MainWindow : Window
         win.Closed += (_, _) =>
         {
             if (ReferenceEquals(_rulesManagerWindow, win)) _rulesManagerWindow = null;
+            ScheduleMemoryTrim(2200);
         };
         _rulesManagerWindow = win;
         win.Show();
@@ -3844,10 +3894,27 @@ public partial class MainWindow : Window
             OpenRulesManagerWindow();
             return;
         }
+        var (previewCount, previewPerRule, _) = DesktopRuleService.ApplyRulesToDesktop(_config.ClassificationRules, dryRun: true);
+        if (previewCount == 0)
+        {
+            string emptyMsg = "当前桌面没有匹配已启用规则的文件";
+            SetStatus(emptyMsg);
+            try { _trayIcon?.ShowBalloonTip(2200, AppInfo.AppName, emptyMsg, System.Windows.Forms.ToolTipIcon.Info); } catch { }
+            return;
+        }
+
+        string previewDetail = string.Join(" · ", previewPerRule.Select(kv => $"{kv.Key} {kv.Value}"));
+        var confirm = System.Windows.MessageBox.Show(
+            $"即将按已启用规则整理桌面上的 {previewCount} 个文件：\n{previewDetail}\n\n（绝不会移动软件快捷方式与文件夹）\n是否立即执行？",
+            $"{AppInfo.AppName} · 确认按规则整理",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
         var (moved, perRule, _) = DesktopRuleService.ApplyRulesToDesktop(_config.ClassificationRules, dryRun: false);
         string msg = moved > 0
             ? $"按规则整理完成：{moved} 个文件（{string.Join(" · ", perRule.Select(kv => $"{kv.Key} {kv.Value}"))}）"
-            : "当前桌面没有匹配已启用规则的文件";
+            : "未能移动匹配文件（可能被其他程序占用）";
         SetStatus(msg);
         try { _trayIcon?.ShowBalloonTip(2500, AppInfo.AppName, msg, System.Windows.Forms.ToolTipIcon.Info); } catch { }
         if (moved > 0) RefreshDesktopData();
@@ -4407,9 +4474,20 @@ public partial class MainWindow : Window
         }
     }
 
+    public void NotifyDrawerHiddenForTrim()
+    {
+        if (!_isExiting && !_isShowingFloatingDrawer && !_isSessionLocked)
+        {
+            ScheduleMemoryTrim(5000);
+        }
+    }
+
     private void FileList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (sender is System.Windows.Controls.ListBox lb && lb.SelectedItem is FileEntry fe)
+        var dep = e.OriginalSource as DependencyObject;
+        if (IsInsideButton(dep)) return;
+        var lbi = FindListBoxItem(dep);
+        if (lbi?.DataContext is FileEntry fe)
         {
             OpenEntry(fe);
         }
@@ -4439,17 +4517,22 @@ public partial class MainWindow : Window
     {
         _dragStartPoint = e.GetPosition(null);
         _isDraggingOut = false;
+        _canStartDragOut = false;
         _deferSingleSelectOnMouseUp = false;
         _deferredClickItem = null;
+
+        var dep = e.OriginalSource as DependencyObject;
+        if (IsInsideButton(dep)) return;
+        var lbi = FindListBoxItem(dep);
+        if (lbi == null) return;
+        _canStartDragOut = true;
 
         if (sender is System.Windows.Controls.ListBox lb &&
             lb.SelectedItems.Count > 1 &&
             Keyboard.Modifiers == ModifierKeys.None)
         {
-            var lbi = FindListBoxItem(e.OriginalSource as DependencyObject);
-            if (lbi != null && lbi.IsSelected && lbi.DataContext is FileEntry fe)
+            if (lbi.IsSelected && lbi.DataContext is FileEntry fe)
             {
-                if (e.OriginalSource is DependencyObject d && IsInsideButton(d)) return;
                 _deferSingleSelectOnMouseUp = true;
                 _deferredClickItem = fe;
                 e.Handled = true;
@@ -4464,6 +4547,7 @@ public partial class MainWindow : Window
             lb.SelectedItems.Clear();
             lb.SelectedItem = _deferredClickItem;
         }
+        _canStartDragOut = false;
         _deferSingleSelectOnMouseUp = false;
         _deferredClickItem = null;
     }
@@ -4480,7 +4564,7 @@ public partial class MainWindow : Window
 
     private void FileList_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (e.LeftButton != MouseButtonState.Pressed || _isDraggingOut) return;
+        if (e.LeftButton != MouseButtonState.Pressed || _isDraggingOut || !_canStartDragOut) return;
 
         var diff = _dragStartPoint - e.GetPosition(null);
         if (Math.Abs(diff.X) < SystemParameters.MinimumHorizontalDragDistance &&
@@ -4509,6 +4593,7 @@ public partial class MainWindow : Window
             finally
             {
                 _isDraggingOut = false;
+                _canStartDragOut = false;
             }
         }
     }

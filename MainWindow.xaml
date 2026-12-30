@@ -554,7 +554,8 @@
                                  VirtualizingPanel.ScrollUnit="Pixel"
                                  ItemContainerStyle="{StaticResource WallpaperItemStyle}"
                                  ItemTemplate="{StaticResource WallpaperCardTemplate}"
-                                 SelectionChanged="WallpaperListBox_SelectionChanged"
+                                 PreviewMouseLeftButtonUp="WallpaperListBox_PreviewMouseLeftButtonUp"
+                                 PreviewMouseRightButtonDown="WallpaperListBox_PreviewMouseRightButtonDown"
                                  PreviewKeyDown="WallpaperListBox_PreviewKeyDown"/>
 
                         <!-- On-Demand Official Insider / Microsoft Design Catalog -->

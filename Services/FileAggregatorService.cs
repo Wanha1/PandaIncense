@@ -44,6 +44,7 @@ public class FileAggregatorService : IDisposable
 
     public event Action? RecentChanged;
     public event Action? DesktopChanged;
+    public event Action<string>? DesktopFileCreated;
     public event Action? DownloadsChanged;
     public event Action? ShortcutsChanged;
 
@@ -120,10 +121,29 @@ public class FileAggregatorService : IDisposable
                 }
             }
 
-            fsw.Created += (_, e) => OnEvent(e.FullPath);
+            fsw.Created += (_, e) =>
+            {
+                OnEvent(e.FullPath);
+                if (bucket == FileBucket.Desktop && !string.IsNullOrWhiteSpace(e.FullPath) && !ShouldIgnoreFileName(Path.GetFileName(e.FullPath)))
+                {
+                    DesktopFileCreated?.Invoke(e.FullPath);
+                }
+            };
             fsw.Changed += (_, e) => OnEvent(e.FullPath);
             fsw.Deleted += (_, e) => OnEvent(e.FullPath);
-            fsw.Renamed += (_, e) => { OnEvent(e.OldFullPath); OnEvent(e.FullPath); };
+            fsw.Renamed += (_, e) =>
+            {
+                OnEvent(e.OldFullPath);
+                OnEvent(e.FullPath);
+                // Browser downloads finalize via temp suffix -> final filename rename
+                if (bucket == FileBucket.Desktop &&
+                    !string.IsNullOrWhiteSpace(e.FullPath) &&
+                    IsTransientDownloadTemp(e.OldFullPath) &&
+                    !IsTransientDownloadTemp(e.FullPath))
+                {
+                    DesktopFileCreated?.Invoke(e.FullPath);
+                }
+            };
             fsw.Error += (_, _) =>
             {
                 OnEvent(null);
@@ -658,6 +678,17 @@ public class FileAggregatorService : IDisposable
                 return true;
         }
         return false;
+    }
+
+    private static bool IsTransientDownloadTemp(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var ext = Path.GetExtension(path);
+        return ext.Equals(".crdownload", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".part", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".download", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".partial", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".tmp", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool ShouldIgnoreFileName(string name)

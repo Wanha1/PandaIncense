@@ -1,9 +1,11 @@
 using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using DeskWorkbench.Models;
 using DeskWorkbench.Services;
@@ -32,6 +34,9 @@ public sealed class QuickSearchResultItem
 
 public partial class QuickSearchWindow : Window
 {
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
     private readonly List<QuickSearchResultItem> _corpus;
     private readonly bool _darkTheme;
     private readonly Action<FileEntry> _onPreviewFile;
@@ -40,6 +45,7 @@ public partial class QuickSearchWindow : Window
 
     private string _activeScope = "ALL";
     private System.Windows.Point _dragStartPoint;
+    private QuickSearchResultItem? _dragSourceItem;
     private bool _isDraggingOut;
     private bool _isClosing;
 
@@ -57,21 +63,68 @@ public partial class QuickSearchWindow : Window
         _onOpenFile = onOpenFile;
         _onLaunchApp = onLaunchApp;
 
-        var wa = SystemParameters.WorkArea;
-        Left = wa.Left + Math.Max(20, (wa.Width - Width) / 2.0);
-        Top = wa.Top + Math.Max(48, wa.Height * 0.16);
+        PositionOnCursorMonitor();
+    }
+
+    private void PositionOnCursorMonitor()
+    {
+        try
+        {
+            var scr = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+            var waPx = scr.WorkingArea;
+            double sx = 1.0, sy = 1.0;
+            using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero))
+            {
+                if (g.DpiX > 0) sx = g.DpiX / 96.0;
+                if (g.DpiY > 0) sy = g.DpiY / 96.0;
+            }
+            double waLeft = waPx.Left / sx;
+            double waTop = waPx.Top / sy;
+            double waW = waPx.Width / sx;
+            double waH = waPx.Height / sy;
+            Left = waLeft + Math.Max(20, (waW - Width) / 2.0);
+            Top = waTop + Math.Max(48, waH * 0.16);
+        }
+        catch
+        {
+            var wa = SystemParameters.WorkArea;
+            Left = wa.Left + Math.Max(20, (wa.Width - Width) / 2.0);
+            Top = wa.Top + Math.Max(48, wa.Height * 0.16);
+        }
     }
 
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
         BackdropHelper.ApplyWin11Acrylic(this, _darkTheme);
+        // Refine position using actual monitor DPI once handle exists
+        try
+        {
+            var src = PresentationSource.FromVisual(this);
+            if (src?.CompositionTarget != null)
+            {
+                var scr = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+                var waPx = scr.WorkingArea;
+                var fromDev = src.CompositionTarget.TransformFromDevice;
+                var tl = fromDev.Transform(new System.Windows.Point(waPx.Left, waPx.Top));
+                var br = fromDev.Transform(new System.Windows.Point(waPx.Right, waPx.Bottom));
+                Left = tl.X + Math.Max(20, ((br.X - tl.X) - Width) / 2.0);
+                Top = tl.Y + Math.Max(48, (br.Y - tl.Y) * 0.16);
+            }
+        }
+        catch { }
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         RefreshResults();
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            SetForegroundWindow(hwnd);
+        }
         Activate();
+        Keyboard.Focus(SearchInputBox);
         SearchInputBox.Focus();
     }
 
@@ -215,7 +268,11 @@ public partial class QuickSearchWindow : Window
             e.Handled = true;
             return;
         }
-        if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.Control)
+        // Alt+P, Ctrl+P, or F3 triggers preview (avoids Ctrl+Space conflict with Chinese IME)
+        bool isPreviewKey = (e.Key == Key.F3 && Keyboard.Modifiers == ModifierKeys.None)
+            || (e.SystemKey == Key.P && Keyboard.Modifiers == ModifierKeys.Alt)
+            || (e.Key == Key.P && Keyboard.Modifiers == (ModifierKeys.Control));
+        if (isPreviewKey)
         {
             if (ResultsListBox.SelectedItem is QuickSearchResultItem item && item.FileEntry != null)
             {
@@ -264,8 +321,32 @@ public partial class QuickSearchWindow : Window
         }
     }
 
+    private static ListBoxItem? FindListBoxItem(DependencyObject? source)
+    {
+        while (source != null)
+        {
+            if (source is ListBoxItem lbi) return lbi;
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return null;
+    }
+
+    private static bool IsInsideButton(DependencyObject? source)
+    {
+        while (source != null)
+        {
+            if (source is System.Windows.Controls.Button) return true;
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
     private void ResultsListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        var dep = e.OriginalSource as DependencyObject;
+        if (IsInsideButton(dep)) return;
+        var lbi = FindListBoxItem(dep);
+        if (lbi == null || lbi.DataContext is not QuickSearchResultItem) return;
         ExecuteSelected();
     }
 
@@ -284,18 +365,27 @@ public partial class QuickSearchWindow : Window
     {
         _dragStartPoint = e.GetPosition(null);
         _isDraggingOut = false;
+        _dragSourceItem = null;
+
+        var dep = e.OriginalSource as DependencyObject;
+        if (IsInsideButton(dep)) return;
+        var lbi = FindListBoxItem(dep);
+        if (lbi?.DataContext is QuickSearchResultItem item)
+        {
+            _dragSourceItem = item;
+        }
     }
 
     private void ResultsListBox_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (e.LeftButton != MouseButtonState.Pressed || _isDraggingOut) return;
+        if (e.LeftButton != MouseButtonState.Pressed || _isDraggingOut || _dragSourceItem == null) return;
         var diff = _dragStartPoint - e.GetPosition(null);
         if (Math.Abs(diff.X) < SystemParameters.MinimumHorizontalDragDistance &&
             Math.Abs(diff.Y) < SystemParameters.MinimumVerticalDragDistance)
             return;
 
-        if (ResultsListBox.SelectedItem is QuickSearchResultItem item &&
-            !string.IsNullOrWhiteSpace(item.FilePath) &&
+        var item = _dragSourceItem;
+        if (!string.IsNullOrWhiteSpace(item.FilePath) &&
             (File.Exists(item.FilePath) || Directory.Exists(item.FilePath)))
         {
             _isDraggingOut = true;
@@ -308,6 +398,7 @@ public partial class QuickSearchWindow : Window
             finally
             {
                 _isDraggingOut = false;
+                _dragSourceItem = null;
             }
         }
     }

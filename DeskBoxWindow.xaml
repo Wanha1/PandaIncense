@@ -341,6 +341,7 @@
                              MouseDoubleClick="FileList_MouseDoubleClick"
                              PreviewMouseLeftButtonDown="FileList_PreviewMouseLeftButtonDown"
                              PreviewMouseLeftButtonUp="FileList_PreviewMouseLeftButtonUp"
+                             PreviewMouseRightButtonDown="FileList_PreviewMouseRightButtonDown"
                              PreviewMouseMove="FileList_PreviewMouseMove"
                              ContextMenuOpening="FileList_ContextMenuOpening"/>
 
