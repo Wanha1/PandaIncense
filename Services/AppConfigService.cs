@@ -70,6 +70,9 @@ public class WorkbenchConfig
     public string? LastUpdateCheckDate { get; set; }
     public string? LastUpdateNotifiedVersion { get; set; }
 
+    // v3.8.0 免费全盘搜索快捷键开关（方便 Listary/PowerToys 付费用户关闭防冲突）
+    public bool EnableQuickSearchHotkey { get; set; } = true;
+
     [JsonIgnore]
     public bool IsFirstLaunch { get; set; }
 }
@@ -116,6 +119,50 @@ public static class AppConfigService
         }
 
         bool needSave = false;
+
+        // LTS config hygiene: deduplicate & prune dead paths inside self-owned cache / user profile
+        var userProfilePrefix = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (cfg.FavoriteWallpaperPaths.Count > 0)
+        {
+            var cleanedFavs = new List<string>(cfg.FavoriteWallpaperPaths.Count);
+            var seenFav = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in cfg.FavoriteWallpaperPaths)
+            {
+                if (string.IsNullOrWhiteSpace(p) || !seenFav.Add(p)) { needSave = true; continue; }
+                bool isSelfCache = p.StartsWith(ConfigDir, StringComparison.OrdinalIgnoreCase);
+                if (isSelfCache && !File.Exists(p)) { needSave = true; continue; }
+                cleanedFavs.Add(p);
+            }
+            if (cleanedFavs.Count != cfg.FavoriteWallpaperPaths.Count) cfg.FavoriteWallpaperPaths = cleanedFavs;
+        }
+        if (cfg.PinnedPaths.Count > 0)
+        {
+            var cleanedPins = new List<string>(cfg.PinnedPaths.Count);
+            var seenPin = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in cfg.PinnedPaths)
+            {
+                if (string.IsNullOrWhiteSpace(p) || !seenPin.Add(p)) { needSave = true; continue; }
+                bool isUserProfile = !string.IsNullOrWhiteSpace(userProfilePrefix) &&
+                                     p.StartsWith(userProfilePrefix, StringComparison.OrdinalIgnoreCase);
+                if (isUserProfile && !File.Exists(p) && !Directory.Exists(p)) { needSave = true; continue; }
+                cleanedPins.Add(p);
+            }
+            if (cleanedPins.Count != cfg.PinnedPaths.Count) cfg.PinnedPaths = cleanedPins;
+        }
+        if (cfg.LeftShortcutOrder.Count > 0)
+        {
+            var cleanedOrder = cfg.LeftShortcutOrder
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(200)
+                .ToList();
+            if (cleanedOrder.Count != cfg.LeftShortcutOrder.Count)
+            {
+                cfg.LeftShortcutOrder = cleanedOrder;
+                needSave = true;
+            }
+        }
+
         if (!cfg.WxWorkCachePinned)
         {
             var bestRoot = DetectWxWorkCacheRoot();

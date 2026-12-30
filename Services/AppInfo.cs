@@ -19,12 +19,12 @@ public static class AppInfo
     public const string GitHubReleasesUrl = "https://github.com/Wanha1/PandaIncense/releases/latest";
     public const string DefaultUpdateFeedUrl = "https://api.github.com/repos/Wanha1/PandaIncense/releases/latest";
 
-    public static Version RawVersion { get; } = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(3, 7, 2, 0);
+    public static Version RawVersion { get; } = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(3, 8, 0, 0);
     public static string Version { get; } = ResolveVersion();
 
     private static string ResolveVersion()
     {
-        var v = RawVersion ?? new Version(3, 7, 2, 0);
+        var v = RawVersion ?? new Version(3, 8, 0, 0);
         return $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
     }
 

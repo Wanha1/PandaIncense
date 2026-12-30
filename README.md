@@ -36,7 +36,8 @@
   - **自定义洞天抽屉**：可将任意常用工作目录固定为独立桌面抽屉，支持自由拖拽、磁吸对齐、重命名与位置锁定。
 
 ### 3. 全局极速搜索 & 抽屉文件管理
-- **灵识全局搜索 (`Alt + Space`)**：居中亚克力悬浮搜索条，毫秒级检索**桌面软件 + 最近打开 + 桌面文件 + 下载/企微 + 置顶工作区 + 自定义文件夹抽屉**，支持 `Tab` 切范围、`Enter` 打开、`Alt + P` / `F3` 预览、`Ctrl + C` 复制以及**直接拖拽发微信/企微**（快捷键被占用时自动回退至 `Ctrl + Alt + F`）。
+- **免费双引擎全盘搜索 (`Alt + Space`)**：居中亚克力悬浮搜索条，**0ms 瞬出**桌面软件、**开始菜单全部已安装程序**、最近打开、桌面文件、下载/企微、置顶工作区与自定义文件夹抽屉，停顿 ~160ms 自动后台异步补全全盘结果——**检测到 Everything 运行时直接走纯 Win32 IPC 毫秒级联动，否则自动调用 Windows 原生系统索引（零额外安装、零提权、零待机内存）**。支持多词空格匹配、`Tab` 切范围（含「全盘」专属视图）、`Enter` 打开、`Alt + Enter` 定位目录、`Alt + P` / `F3` 预览、`Ctrl + C` 复制以及**直接拖拽发微信/企微**。
+- **与 Listary / PowerToys 和平共存**：快捷键被占用时自动回退至 `Ctrl + Alt + F`，也可在「设置」中一键关闭全局搜索快捷键（仅通过托盘呼出）。
 - **抽屉视图与原地文件操作**：每个抽屉标题栏支持 **列表视图 ↔ 缩略图网格视图** 自由切换；支持 **`F2` 原地重命名**、**右键新建文件夹**，以及拖拽移入时 **默认复制 / 按住 `Shift` 移动**（支持文件夹）。
 - **多选批拖直发微信 / 企微**：支持 `Ctrl` / `Shift` 多选后直接拖入聊天窗口或桌面，`Ctrl + C` 支持批量文件直贴发送。
 - **灵镜快速预览 (`Space`)**：按空格即时预览图片、文本（自动兼容 UTF-8 / GBK 中文防乱码）、文件夹与文件元数据；若本机装有 QuickLook 则自动优先调用。
@@ -54,8 +55,8 @@
 - **收藏与管理**：支持「★ 收藏」筛选标签，右键壁纸可预览大图、设为桌面壁纸、收藏/取消收藏、在资源管理器定位、打开 Windows 锁屏设置或移至回收站。
 - **智能护眼主题 & 零冲突避让**：可按壁纸顶部明暗自动切换**玄墨深色（赛博道观） / 宣纸浅色（国潮朱砂）**毛玻璃；检测到官方 Bing 客户端运行时自动避让；在设置关闭壁纸功能后后台彻底零网络、零内存占用。
 
-### 6. 醒目光学小尺寸托盘图标 & 极致低占用架构
-- **极简清晰小尺寸托盘图标**：托盘与 `16/24/32px` 图标采用专为 Win11 状态栏设计的**纯平朱砂红圆角方块 + 纯白熊猫头 + 三柱鎏金香**极简造型，零杂边零噪点，浅深任务栏都一目了然；大尺寸（`48–256px`、关于页与设置）保留精致赛博道教插画。
+### 6. 暖金国潮清晰图标 & 极致低占用架构
+- **暖金宣纸 · 国潮红香统一图标**：全尺寸（`16px–256px`）采用高对比度暖金宣纸底 + 墨线白熊猫 + 三柱朱砂红香清晰图标，浅色与深色任务栏都一眼辨识；搭配托盘动态香火微动效。
 - **前台感知鼠标钩子**：通过 `SetWinEventHook` 仅在切到桌面时挂载 `WH_MOUSE_LL`，在浏览器、办公软件与游戏中 **0 鼠标移动唤醒**。
 - **单一共享热区探测 + 隐藏释放 DWM 模糊层**：多抽屉共用单个低功耗 `Background` 定时器，收起隐藏时关闭 `WCA` 模糊表面并收紧虚拟化预缓存，自动执行工作集修剪（静置工作集可压低至 ~18–25 MB，CPU < 0.02%）。
 - **分域增量监听 + 睡眠/锁屏自愈**：哪个目录变动只刷新对应抽屉，`FileSystemWatcher` 缓冲区扩至 32 KB 并支持溢出自动恢复；锁屏与全屏时暂停动画/探测，合盖睡眠唤醒后自动重建桌面句柄并重锚抽屉。
@@ -74,19 +75,19 @@
 
 | 版本 | 资产文件名（点击直下） | 体积 | 适合人群 |
 | :--- | :--- | :--- | :--- |
-| **轻量单文件版（推荐）** | [`PandaIncense-win-x64.exe`](https://github.com/Wanha1/PandaIncense/releases/latest/download/PandaIncense-win-x64.exe) | ~1.5 MB | 绝大多数 Win11 用户（需已安装微软官方 `.NET 8 Desktop Runtime`） |
+| **轻量单文件版（推荐）** | [`PandaIncense-win-x64.exe`](https://github.com/Wanha1/PandaIncense/releases/latest/download/PandaIncense-win-x64.exe) | ~1.27 MB | 绝大多数 Win11 用户（需已安装微软官方 `.NET 10 Desktop Runtime`，LTS 支持至 2028 年 11 月） |
 | **独立零依赖单文件版** | [`PandaIncense-win-x64-standalone.exe`](https://github.com/Wanha1/PandaIncense/releases/latest/download/PandaIncense-win-x64-standalone.exe) | ~68 MB | 不想安装任何运行库、双击即跑的用户 |
 | **SHA-256 校验文件** | [`SHA256SUMS.txt`](https://github.com/Wanha1/PandaIncense/releases/latest/download/SHA256SUMS.txt) | — | 核对下载包完整性 |
 
-### 首次运行提示下载「.NET Desktop Runtime 8」？
+### 首次运行提示下载「.NET Desktop Runtime 10」？
 
-完全不是病毒或流氓软件！它就像玩大型游戏需要安装 DirectX 一样，是**微软官方**提供的 Windows 桌面运行环境（约 55 MB，只需装一次）。
+完全不是病毒或流氓软件！它就像玩大型游戏需要安装 DirectX 一样，是**微软官方**提供的 Windows 桌面运行环境（`.NET 10 LTS` 官方长期支持至 2028 年 11 月，只需装一次）。
 
 任选一种最安心的方式即可：
-1. 点击系统提示框里的「是」，前往微软官网 `dotnet.microsoft.com` 下载安装 `.NET Desktop Runtime 8.x (x64)`；
+1. 点击系统提示框里的「是」，前往微软官网 `dotnet.microsoft.com` 下载安装 `.NET Desktop Runtime 10.x (x64)`；
 2. 或在终端执行一行官方命令：
    ```powershell
-   winget install Microsoft.DotNet.DesktopRuntime.8
+   winget install Microsoft.DotNet.DesktopRuntime.10
    ```
 3. 或直接下载上表中的 `PandaIncense-win-x64-standalone.exe` 免运行库版。
 
@@ -96,7 +97,8 @@
 
 | 操作 / 快捷键 | 功能 |
 | :--- | :--- |
-| `Alt + Space` | 呼出灵识全局搜索（若被占用自动回退至 `Ctrl + Alt + F`） |
+| `Alt + Space` | 呼出全局搜索（含开始菜单应用与免费全盘搜索；可在设置关闭防冲突） |
+| `Alt + Enter` | 在搜索框中定位当前选中文件所在目录 |
 | `Alt + ~` | 全部呼出 / 退回桌面抽屉（置顶悬浮 ↔ 贴壁纸层） |
 | `Ctrl + Alt + R` | 一键重排桌面（左软件右文件紧凑归位，自动保存撤销快照） |
 | `双击桌面空白处` | 一键清屏隐藏 / 恢复全部桌面图标 |
@@ -118,7 +120,7 @@
 
 ## 本地编译与打包
 
-需要 [.NET 8 SDK](https://dotnet.microsoft.com/zh-cn/download/dotnet/8.0) 与 Windows PowerShell：
+需要 [.NET 10 SDK](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0) 与 Windows PowerShell：
 
 ```powershell
 # 打出轻量单文件版 (dist\熊猫烧香.exe)

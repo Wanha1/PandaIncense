@@ -106,7 +106,7 @@
                         <TextBox x:Name="SearchInputBox" Grid.Column="1" BorderThickness="0" Background="Transparent"
                                  FontSize="15.5" Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
                                  VerticalAlignment="Center" TextChanged="SearchInputBox_TextChanged"/>
-                        <TextBlock x:Name="SearchHintText" Grid.Column="1" Text="搜索软件、最近打开、桌面、下载、企微文件..."
+                        <TextBlock x:Name="SearchHintText" Grid.Column="1" Text="搜索软件、最近、桌面、下载，自动联动全盘索引..."
                                    FontSize="14.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
                         <Border Grid.Column="2" Background="{DynamicResource SubtleBgBrush}" CornerRadius="6" Padding="7,2" VerticalAlignment="Center" Margin="8,0,0,0">
                             <TextBlock x:Name="ResultCountBadge" Text="0" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
@@ -114,14 +114,24 @@
                     </Grid>
                 </Border>
 
-                <!-- Scope Chips -->
-                <WrapPanel Grid.Row="1" Margin="2,0,0,8" Orientation="Horizontal">
-                    <RadioButton x:Name="ScopeAll" Content="全部" GroupName="GsScope" IsChecked="True" Style="{StaticResource SearchScopeChip}" Checked="Scope_Checked"/>
-                    <RadioButton x:Name="ScopeApps" Content="软件" GroupName="GsScope" Style="{StaticResource SearchScopeChip}" Checked="Scope_Checked"/>
-                    <RadioButton x:Name="ScopeRecent" Content="最近" GroupName="GsScope" Style="{StaticResource SearchScopeChip}" Checked="Scope_Checked"/>
-                    <RadioButton x:Name="ScopeDesktop" Content="桌面" GroupName="GsScope" Style="{StaticResource SearchScopeChip}" Checked="Scope_Checked"/>
-                    <RadioButton x:Name="ScopeDownloads" Content="下载·企微" GroupName="GsScope" Style="{StaticResource SearchScopeChip}" Checked="Scope_Checked"/>
-                </WrapPanel>
+                <!-- Scope Chips + Engine Indicator -->
+                <Grid Grid.Row="1" Margin="2,0,2,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <RadioButton x:Name="ScopeAll" Content="全部" GroupName="GsScope" IsChecked="True" Style="{StaticResource SearchScopeChip}" Checked="Scope_Checked"/>
+                        <RadioButton x:Name="ScopeApps" Content="软件" GroupName="GsScope" Style="{StaticResource SearchScopeChip}" Checked="Scope_Checked"/>
+                        <RadioButton x:Name="ScopeRecent" Content="最近" GroupName="GsScope" Style="{StaticResource SearchScopeChip}" Checked="Scope_Checked"/>
+                        <RadioButton x:Name="ScopeDesktop" Content="桌面" GroupName="GsScope" Style="{StaticResource SearchScopeChip}" Checked="Scope_Checked"/>
+                        <RadioButton x:Name="ScopeDownloads" Content="下载·企微" GroupName="GsScope" Style="{StaticResource SearchScopeChip}" Checked="Scope_Checked"/>
+                        <RadioButton x:Name="ScopeDisk" Content="全盘" GroupName="GsScope" Style="{StaticResource SearchScopeChip}" Checked="Scope_Checked"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="EngineStatusText" Grid.Column="1" FontSize="10.2" VerticalAlignment="Center" Margin="6,0,0,0"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               ToolTip="免费双引擎全盘搜索：检测到 Everything 运行时自动毫秒级联动，否则自动调用 Windows 原生系统索引（零额外安装、零提权）"/>
+                </Grid>
 
                 <!-- Results List -->
                 <ListBox Grid.Row="2" x:Name="ResultsListBox" MaxHeight="370"
@@ -180,8 +190,8 @@
 
                 <!-- Footer Hints -->
                 <Border Grid.Row="3" BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="2,6,2,0">
-                    <TextBlock Text="↑↓ 选择 · Enter 打开 · Alt+P / F3 预览 · Ctrl+C 复制 · 可直接拖出发送企微/微信 · Tab 切范围 · Esc 关闭"
-                               FontSize="10.2" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="↑↓ 选择 · Enter 打开 · Alt+Enter 定位目录 · Alt+P / F3 预览 · Ctrl+C 复制 · 可拖发企微/微信 · Tab 切范围 · Esc 关闭"
+                               FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
                 </Border>
             </Grid>
         </Grid>

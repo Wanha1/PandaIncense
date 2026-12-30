@@ -637,7 +637,7 @@ public partial class MainWindow : Window
         if (_runtimeInitialized) return;
         _runtimeInitialized = true;
 
-        _windowHelper.Attach(showOnAttach: !_config.MultiBoxMode);
+        _windowHelper.Attach(showOnAttach: !_config.MultiBoxMode, enableSearchHotkey: _config.EnableQuickSearchHotkey);
         _windowHelper.SetBlankDesktopDoubleClickEnabled(_config.DoubleClickDesktopToggle);
         HotkeyBadge.Text = _windowHelper.ActiveHotkeyLabel;
         if (_quickSearchMenuItem != null)
@@ -2595,9 +2595,9 @@ public partial class MainWindow : Window
         WallpaperListBox.ContextMenu = CreateWallpaperContextMenu();
     }
 
-    private ContextMenu CreateWallpaperContextMenu()
+    private System.Windows.Controls.ContextMenu CreateWallpaperContextMenu()
     {
-        var cm = new ContextMenu();
+        var cm = new System.Windows.Controls.ContextMenu();
 
         var mPreviewWp = new MenuItem { Header = "🔍 预览高清大图 (Space)" };
         mPreviewWp.Click += (_, _) =>
@@ -2695,9 +2695,9 @@ public partial class MainWindow : Window
         SetStatus($"已移至回收站：{entry.Title}");
     }
 
-    private ContextMenu CreateFileContextMenu(System.Windows.Controls.ListBox listBox)
+    private System.Windows.Controls.ContextMenu CreateFileContextMenu(System.Windows.Controls.ListBox listBox)
     {
-        var cm = new ContextMenu();
+        var cm = new System.Windows.Controls.ContextMenu();
 
         var mOpen = new MenuItem { Header = "打开 (Enter)" };
         mOpen.Click += (_, _) =>
@@ -3606,6 +3606,7 @@ public partial class MainWindow : Window
             DoubleClickToggleCheck.IsChecked = _config.DoubleClickDesktopToggle;
             TakeoverCheck.IsChecked = _config.TakeoverNativeDesktop;
             TrayAnimationCheck.IsChecked = _config.TrayAnimationEnabled;
+            QuickSearchHotkeyCheck.IsChecked = _config.EnableQuickSearchHotkey;
             AutoCheckUpdatesCheck.IsChecked = _config.AutoCheckUpdates;
             AutoStartCheck.IsChecked = AppConfigService.IsAutoStartEnabled();
 
@@ -3826,6 +3827,38 @@ public partial class MainWindow : Window
                 Scope = "App",
                 FilePath = app.FullPath,
                 AppEntry = app,
+                SortTime = DateTime.MinValue
+            });
+        }
+
+        // 1b. Start Menu installed apps (so "软件" scope covers all installed programs)
+        var startBg = MakeBrush(_isDarkTheme ? "#2B6366F1" : "#1C4F46E5");
+        var startFg = MakeBrush(_isDarkTheme ? "#A5B4FC" : "#4338CA");
+        var seenAppTitles = new HashSet<string>(
+            list.Where(x => x.Scope == "App").Select(x => x.Title),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var sm in SystemSearchService.GetStartMenuApps())
+        {
+            if (!seen.Add(sm.FullPath) || !seenAppTitles.Add(sm.DisplayName)) continue;
+            var icon = IconHelper.GetIcon(sm.FullPath, isDirectory: false, 24);
+            list.Add(new QuickSearchResultItem
+            {
+                Key = sm.FullPath,
+                Title = sm.DisplayName,
+                Subtitle = string.IsNullOrWhiteSpace(sm.FolderLabel) ? sm.FullPath : $"{sm.FolderLabel}  ·  开始菜单",
+                BadgeText = "开始菜单",
+                BadgeBg = startBg,
+                BadgeFg = startFg,
+                Icon = icon,
+                Scope = "App",
+                FilePath = sm.FullPath,
+                AppEntry = new AppShortcutEntry
+                {
+                    DisplayName = sm.DisplayName,
+                    FullPath = sm.FullPath,
+                    Category = "常用",
+                    Icon = icon
+                },
                 SortTime = DateTime.MinValue
             });
         }
@@ -4288,6 +4321,17 @@ public partial class MainWindow : Window
         if (trayAnim != _config.TrayAnimationEnabled)
         {
             SetTrayAnimationEnabled(trayAnim);
+        }
+
+        bool quickSearchHotkey = QuickSearchHotkeyCheck.IsChecked == true;
+        if (quickSearchHotkey != _config.EnableQuickSearchHotkey)
+        {
+            _config.EnableQuickSearchHotkey = quickSearchHotkey;
+            _windowHelper.SetQuickSearchHotkeyEnabled(quickSearchHotkey);
+            if (_quickSearchMenuItem != null)
+            {
+                _quickSearchMenuItem.Text = $"🔍 全局搜索 ({_windowHelper.SearchHotkeyLabel})";
+            }
         }
 
         bool autoCheckUpdates = AutoCheckUpdatesCheck.IsChecked == true;

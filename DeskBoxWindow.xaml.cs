@@ -1686,6 +1686,7 @@ public partial class DeskBoxWindow : Window
             _folderWatcher = new FileSystemWatcher(BoxConfig.FolderPath)
             {
                 IncludeSubdirectories = false,
+                InternalBufferSize = 32768,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
                 EnableRaisingEvents = true
             };
@@ -1695,6 +1696,19 @@ public partial class DeskBoxWindow : Window
             _folderWatcher.Deleted += onChange;
             _folderWatcher.Changed += onChange;
             _folderWatcher.Renamed += onRename;
+            _folderWatcher.Error += (_, _) =>
+            {
+                try
+                {
+                    if (_folderWatcher != null)
+                    {
+                        _folderWatcher.EnableRaisingEvents = false;
+                        _folderWatcher.EnableRaisingEvents = true;
+                    }
+                }
+                catch { }
+                Dispatcher.BeginInvoke(() => { _folderDebounceTimer.Stop(); _folderDebounceTimer.Start(); });
+            };
         }
         catch { }
     }

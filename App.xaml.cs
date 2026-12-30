@@ -110,6 +110,12 @@ public partial class App : System.Windows.Application
         var desktop = agg.LoadDesktopEntries(pinned);
         var downloads = agg.LoadDownloadsAndWxWorkEntries(pinned, 120);
         var shortcuts = agg.LoadDesktopShortcuts(cfg.GroupLeftShortcuts, cfg.LeftShortcutOrder);
+        var startMenuApps = SystemSearchService.GetStartMenuApps(forceRefresh: true);
+        var diskSearchTest = Task.Run(async () =>
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            return await SystemSearchService.SearchFullDiskAsync("pdf", 5, cts.Token).ConfigureAwait(false);
+        }).GetAwaiter().GetResult();
 
         var (bingSync, localInsAdded, catalogCount) = Task.Run(async () =>
         {
@@ -167,6 +173,12 @@ public partial class App : System.Windows.Application
         sb.AppendLine($"Desktop: Count={desktop.Count} | Stale>{cfg.ArchiveStaleDays}d={staleCount}");
         sb.AppendLine($"Downloads+WXWork: Count={downloads.Count} (WXWork={downloads.Count(x => x.SourceTag == "企微")}, Downloads={downloads.Count(x => x.SourceTag == "下载")})");
         sb.AppendLine($"LeftApps: Count={shortcuts.Count} | RowsPerCol={rowsPerCol} | ColsNeeded={colsNeeded} | Width={colsNeeded * 88 + 4} DIP ({(colsNeeded * 88 + 4) * scale:F0} px)");
+        sb.AppendLine($"StartMenuApps: Count={startMenuApps.Count}");
+        sb.AppendLine($"FullDiskSearch(pdf): Engine={diskSearchTest.EngineUsed} | Hits={diskSearchTest.Hits.Count} | HasMore={diskSearchTest.HasMore}");
+        foreach (var h in diskSearchTest.Hits.Take(3))
+        {
+            sb.AppendLine($"  [{h.EngineTag}] {h.ModifiedTime:yyyy-MM-dd HH:mm} | {h.Name} -> {h.DirectoryPath}");
+        }
         sb.AppendLine($"Wallpapers: Total={allWps.Count} (Bing={bingCount}, WinInsider={insiderCount}, Local={localWpCount}, Folders={cfg.CustomWallpaperFolders.Count}) | Enabled={cfg.WallpaperFeatureEnabled} | Mode={cfg.WallpaperSourceMode}/{cfg.WallpaperAutoMode}");
         sb.AppendLine($"Snapshots: HasUndo={layoutSvc.HasUndoSnapshot} | ManualCount={layoutSvc.GetManualSnapshots().Count} | RulesCount={cfg.ClassificationRules.Count} | AutoRule={cfg.AutoApplyRulesOnNewDesktopFile} | PresetDryRunMatches={presetDryRun}");
         sb.AppendLine($"  BingSync: {bingSync.Summary}");

@@ -38,13 +38,13 @@ Write-Host "[1/4] 编译 Release..." -ForegroundColor Green
 dotnet build $proj -c Release --nologo
 if ($LASTEXITCODE -ne 0) { throw "Release 编译失败" }
 
-$relBin = Join-Path $root "bin\Release\net8.0-windows"
+$relBin = Join-Path $root "bin\Release\net10.0-windows"
 if (-not (Test-Path $appDir)) { New-Item -ItemType Directory -Path $appDir -Force | Out-Null }
 Copy-Item -Path (Join-Path $relBin "*") -Destination $appDir -Recurse -Force
 
-# 4. Publish single-file EXE (default: lightweight framework-dependent ~1.5-2 MB)
+# 4. Publish single-file EXE (default: lightweight framework-dependent ~1.2-1.5 MB)
 $scFlag = if ($SelfContained) { "true" } else { "false" }
-$modeLabel = if ($SelfContained) { "独立零依赖单文件版" } else { "轻量单文件版 (依赖微软官方 .NET 8 Desktop Runtime)" }
+$modeLabel = if ($SelfContained) { "独立零依赖单文件版" } else { "轻量单文件版 (依赖微软官方 .NET 10 Desktop Runtime)" }
 Write-Host "[2/4] 发布 $modeLabel ..." -ForegroundColor Green
 
 $pubArgs = @(
@@ -70,7 +70,7 @@ $publishedExe = Join-Path $stageDir "DeskWorkbench.exe"
 $distExe = Join-Path $distDir "熊猫烧香.exe"
 Copy-Item -Path $publishedExe -Destination $distExe -Force
 
-# 5. Generate friend-friendly plain-language guide & official .NET 8 helper script
+# 5. Generate friend-friendly plain-language guide & official .NET 10 helper script
 Write-Host "[3/4] 生成发给朋友的说明文档与运行库自检脚本..." -ForegroundColor Green
 
 $readmePath = Join-Path $distDir "发给朋友的使用说明.txt"
@@ -82,25 +82,25 @@ $readmeContent = @"
 一、这是什么？
   一款纯绿色、零广告、零遥测的 Win11 轻量桌面小工具：
   1. 屏幕最顶边有 2px 青金微光感应线，鼠标移过去自动滑出「最近打开」「下载」抽屉，支持多选直接拖拽发微信 / 企微；
-  2. 按 Alt + Space 随时呼出全局搜索，一键查找软件、最近打开、桌面、下载与企微文件；
+  2. 按 Alt + Space 随时呼出全局搜索，一键查找桌面/开始菜单软件、最近打开、桌面、下载与企微文件，并自动联动 Everything / Windows 系统索引免费搜全盘；
   3. 双击桌面任意空白处，一键清屏隐藏/恢复所有桌面图标，赏壁纸更纯粹；
   4. 右下角「熊猫烧香」托盘图标，右键可一键整理桌面（重排前自动存快照，可随时撤销）、切换三源壁纸与自动分类规则；
   5. 首次打开不会擅自换掉你的壁纸，也不会擅自打乱你的桌面图标，一切由你选择。
 
-二、双击运行如果弹窗提示下载「.NET Desktop Runtime 8」怎么办？
+二、双击运行如果弹窗提示下载「.NET Desktop Runtime 10」怎么办？
   请放心，这完全不是病毒或流氓软件！
   它就像玩大型游戏需要安装 DirectX 一样，是【微软官方】提供的 Windows 桌面运行环境（仅约 55 MB，装一次以后所有新版 Windows 工具都能用）。
 
   你可以任选以下最安心的一种方式安装：
   【方式 A：官方弹窗直接点】
-    点击系统提示框里的「是」，浏览器会自动跳转到微软官方网站 dotnet.microsoft.com，下载并安装「.NET Desktop Runtime 8.x (x64)」即可。
+    点击系统提示框里的「是」，浏览器会自动跳转到微软官方网站 dotnet.microsoft.com，下载并安装「.NET Desktop Runtime 10.x (x64)」即可。
 
   【方式 B：用同目录小白自检脚本】
     双击「环境自检与官方运行库安装（小白点我）.cmd」，它会自动检测是否已安装，并提供「一键微软官方源 winget 安装」或「直达微软官网下载页」。
 
   【方式 C：一行命令安装（极客推荐）】
     打开 Windows 终端 / PowerShell，粘贴回车即可：
-      winget install Microsoft.DotNet.DesktopRuntime.8
+      winget install Microsoft.DotNet.DesktopRuntime.10
 
   【免折腾提示】
     如果你或朋友依然不想装任何运行库，也可让作者运行 publish.ps1 -SelfContained 生成自带运行库的独立单文件版。
@@ -125,19 +125,19 @@ title 熊猫烧香 · 环境自检与微软官方运行库引导
 color 0B
 echo.
 echo ====================================================================
-echo   熊猫烧香 · 环境自检与微软官方 .NET 8 桌面运行库引导
+echo   熊猫烧香 · 环境自检与微软官方 .NET 10 桌面运行库引导
 echo ====================================================================
 echo.
 echo [说明] 本软件为轻量绿色单文件版，运行需要微软官方提供的
-echo        ".NET Desktop Runtime 8.0 (x64)"，类似玩游戏需要的 DirectX，
+echo        ".NET Desktop Runtime 10.0 (x64)"，类似玩游戏需要的 DirectX，
 echo        100%% 来自微软官网，安全无捆绑，只需安装一次即可。
 echo.
 
 where dotnet >nul 2>nul
 if %errorlevel%==0 (
-    dotnet --list-runtimes | findstr /R /C:"Microsoft\.WindowsDesktop\.App 8\." >nul 2>nul
+    dotnet --list-runtimes | findstr /R /C:"Microsoft\.WindowsDesktop\.App 10\." >nul 2>nul
     if %errorlevel%==0 (
-        echo [检查结果] 恭喜！你的电脑已安装 .NET 8 桌面运行库！
+        echo [检查结果] 恭喜！你的电脑已安装 .NET 10 桌面运行库！
         echo 正在为你启动「熊猫烧香.exe」...
         start "" "%~dp0熊猫烧香.exe"
         timeout /t 2 >nul
@@ -145,26 +145,26 @@ if %errorlevel%==0 (
     )
 )
 
-echo [检查结果] 尚未检测到 Microsoft .NET 8 Desktop Runtime (x64)。
+echo [检查结果] 尚未检测到 Microsoft .NET 10 Desktop Runtime (x64)。
 echo.
 echo 请选择安装方式：
 echo   [1] 使用 Windows 自带 winget 从微软官方源一键安装（推荐）
-echo   [2] 打开微软官方下载页面 (https://dotnet.microsoft.com/zh-cn/download/dotnet/8.0)
+echo   [2] 打开微软官方下载页面 (https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)
 echo   [3] 暂不安装，退出
 echo.
 set /p choice=请输入数字 1 / 2 / 3 后按回车：
 
 if "%choice%"=="1" (
     echo.
-    echo 正在调用微软官方 winget 安装 Microsoft.DotNet.DesktopRuntime.8 ...
-    winget install --id Microsoft.DotNet.DesktopRuntime.8 -e --source winget
+    echo 正在调用微软官方 winget 安装 Microsoft.DotNet.DesktopRuntime.10 ...
+    winget install --id Microsoft.DotNet.DesktopRuntime.10 -e --source winget
     echo.
     if %errorlevel%==0 (
         echo [完成] 安装成功！正在为你启动「熊猫烧香.exe」...
         start "" "%~dp0熊猫烧香.exe"
     ) else (
         echo [提示] winget 安装未完成，将为你打开微软官方下载页进行手动安装...
-        start "" "https://dotnet.microsoft.com/zh-cn/download/dotnet/8.0"
+        start "" "https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0"
     )
     pause
     exit /b 0
@@ -172,8 +172,8 @@ if "%choice%"=="1" (
 
 if "%choice%"=="2" (
     echo.
-    echo 正在打开微软官网，请找到 ".NET Desktop Runtime 8.x" 并点击 "x64" 下载安装。
-    start "" "https://dotnet.microsoft.com/zh-cn/download/dotnet/8.0"
+    echo 正在打开微软官网，请找到 ".NET Desktop Runtime 10.x" 并点击 "x64" 下载安装。
+    start "" "https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0"
     pause
     exit /b 0
 )

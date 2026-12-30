@@ -695,6 +695,9 @@
                             <CheckBox x:Name="LockAllBoxesCheck" Content="锁定全部抽屉位置与大小（防误拖）"
                                       Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
                                       Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="QuickSearchHotkeyCheck" Content="启用全局搜索快捷键（Alt + Space，若用 Listary/PowerToys 可关闭）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
                             <CheckBox x:Name="AutoCheckUpdatesCheck" Content="每日静默检测 GitHub 新版本（仅气泡提醒，不自动安装）"
                                       Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
                                       Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>

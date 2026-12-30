@@ -316,6 +316,7 @@ public static class UpdateService
             string[] candidateExes =
             {
                 Path.Combine(parentDir, "dist", "熊猫烧香.exe"),
+                Path.Combine(parentDir, "bin", "Release", "net10.0-windows", "DeskWorkbench.exe"),
                 Path.Combine(parentDir, "bin", "Release", "net8.0-windows", "DeskWorkbench.exe")
             };
 

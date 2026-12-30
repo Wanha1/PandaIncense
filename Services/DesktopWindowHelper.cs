@@ -167,6 +167,7 @@ public class DesktopWindowHelper : IDisposable
     private bool _hotkeyRegistered;
     private bool _reorderHotkeyRegistered;
     private bool _searchHotkeyRegistered;
+    private bool _searchHotkeyEnabled = true;
 
     private bool _blankDblClickEnabled;
     private bool _isSessionLocked;
@@ -217,8 +218,9 @@ public class DesktopWindowHelper : IDisposable
         }
     }
 
-    public void Attach(bool showOnAttach = true)
+    public void Attach(bool showOnAttach = true, bool enableSearchHotkey = true)
     {
+        _searchHotkeyEnabled = enableSearchHotkey;
         var helper = new WindowInteropHelper(_window);
         _hwnd = helper.Handle;
         if (_hwnd == IntPtr.Zero) return;
@@ -268,20 +270,7 @@ public class DesktopWindowHelper : IDisposable
                 ReorderHotkeyLabel = "托盘菜单";
             }
 
-            if (RegisterHotKey(_hwnd, SEARCH_HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE))
-            {
-                _searchHotkeyRegistered = true;
-                SearchHotkeyLabel = "Alt + Space";
-            }
-            else if (RegisterHotKey(_hwnd, SEARCH_HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F))
-            {
-                _searchHotkeyRegistered = true;
-                SearchHotkeyLabel = "Ctrl + Alt + F";
-            }
-            else
-            {
-                SearchHotkeyLabel = "托盘呼出";
-            }
+            ApplyQuickSearchHotkeyState();
         }
 
         if (showOnAttach)
@@ -289,6 +278,44 @@ public class DesktopWindowHelper : IDisposable
             SetDesktopLayerMode(showWindow: true);
         }
         RefreshDesktopShellCache();
+    }
+
+    public void SetQuickSearchHotkeyEnabled(bool enable)
+    {
+        _searchHotkeyEnabled = enable;
+        ApplyQuickSearchHotkeyState();
+    }
+
+    private void ApplyQuickSearchHotkeyState()
+    {
+        if (!_registerHotkey || _hwnd == IntPtr.Zero) return;
+
+        if (_searchHotkeyRegistered)
+        {
+            UnregisterHotKey(_hwnd, SEARCH_HOTKEY_ID);
+            _searchHotkeyRegistered = false;
+        }
+
+        if (!_searchHotkeyEnabled)
+        {
+            SearchHotkeyLabel = "仅托盘呼出";
+            return;
+        }
+
+        if (RegisterHotKey(_hwnd, SEARCH_HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE))
+        {
+            _searchHotkeyRegistered = true;
+            SearchHotkeyLabel = "Alt + Space";
+        }
+        else if (RegisterHotKey(_hwnd, SEARCH_HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F))
+        {
+            _searchHotkeyRegistered = true;
+            SearchHotkeyLabel = "Ctrl + Alt + F";
+        }
+        else
+        {
+            SearchHotkeyLabel = "仅托盘呼出";
+        }
     }
 
     public void RefreshDesktopShellCache()

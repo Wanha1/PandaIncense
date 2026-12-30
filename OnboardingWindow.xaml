@@ -167,7 +167,7 @@
                             <TextBlock Text="02" FontSize="13" FontWeight="Bold" Foreground="#F5C451" VerticalAlignment="Center"/>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="全局极速搜索 (Alt + Space) &amp; 双击清屏" FontSize="12" FontWeight="Bold" Foreground="#F8F6F0"/>
-                                <TextBlock Text="随时一键搜索电脑上的软件、最近打开、企微与桌面文件；双击桌面空白处隐藏/恢复全部图标。"
+                                <TextBlock Text="随时一键搜全部已装软件与文件（自动联动 Everything / 系统全盘索引）；双击桌面空白处隐藏/恢复全部图标。"
                                            FontSize="10.8" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,2.5,0,0" LineHeight="16.5"/>
                             </StackPanel>
                         </Grid>
