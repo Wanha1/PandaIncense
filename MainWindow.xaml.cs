@@ -64,6 +64,8 @@ public partial class MainWindow : Window
     private LeftAppsWindow? _leftAppsWindow;
     private AboutWindow? _aboutWindow;
     private QuickPreviewWindow? _activePreviewWindow;
+    private long _lastPreviewClosedBySpaceTick;
+    private string? _lastPreviewClosedBySpacePath;
     private QuickSearchWindow? _quickSearchWindow;
     private RulesManagerWindow? _rulesManagerWindow;
     private List<AppShortcutEntry> _shortcutsCache = new();
@@ -510,8 +512,9 @@ public partial class MainWindow : Window
         FileEntry fe,
         IReadOnlyList<FileEntry>? siblingList = null,
         int currentIndex = -1,
-        Action<FileEntry>? onNavigateSelection = null)
-        => QuickPreviewEntry(fe, siblingList, currentIndex, onNavigateSelection);
+        Action<FileEntry>? onNavigateSelection = null,
+        Action? onReturnFocus = null)
+        => QuickPreviewEntry(fe, siblingList, currentIndex, onNavigateSelection, onReturnFocus);
     public void RevealInExplorerPublic(FileEntry fe) => RevealInExplorer(fe);
     public void TogglePinPublic(FileEntry fe) => TogglePin(fe);
     public void BatchTogglePinPublic(List<FileEntry> entries)
@@ -2918,8 +2921,18 @@ public partial class MainWindow : Window
         FileEntry fe,
         IReadOnlyList<FileEntry>? siblingList = null,
         int currentIndex = -1,
-        Action<FileEntry>? onNavigateSelection = null)
+        Action<FileEntry>? onNavigateSelection = null,
+        Action? onReturnFocus = null)
     {
+        if (Environment.TickCount64 - _lastPreviewClosedBySpaceTick <= 360 &&
+            string.Equals(_lastPreviewClosedBySpacePath, fe.FullPath, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastPreviewClosedBySpaceTick = 0;
+            _lastPreviewClosedBySpacePath = null;
+            RevealInExplorer(fe);
+            return;
+        }
+
         if (!_config.PreferBuiltInPreview)
         {
             var ql = NativeDesktopService.FindQuickLookExecutable();
@@ -2948,7 +2961,13 @@ public partial class MainWindow : Window
             onProgress => PluginManagerService.InstallOrUpdatePluginAsync("quicklook", isUpdate: false, onProgress),
             siblingList,
             currentIndex,
-            onNavigateSelection);
+            onNavigateSelection,
+            closedPath =>
+            {
+                _lastPreviewClosedBySpaceTick = Environment.TickCount64;
+                _lastPreviewClosedBySpacePath = closedPath;
+                onReturnFocus?.Invoke();
+            });
         win.Closed += (_, _) =>
         {
             if (ReferenceEquals(_activePreviewWindow, win)) _activePreviewWindow = null;
@@ -4867,8 +4886,18 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Space && !SearchBox.IsFocused && WallpaperDrawer.Visibility != Visibility.Visible && SettingsDrawer.Visibility != Visibility.Visible)
         {
-            if (MainListBox.SelectedItem is FileEntry fe) { QuickPreviewEntry(fe); e.Handled = true; return; }
-            if (PinnedListBox.SelectedItem is FileEntry pfe) { QuickPreviewEntry(pfe); e.Handled = true; return; }
+            if (MainListBox.SelectedItem is FileEntry fe)
+            {
+                QuickPreviewEntry(fe, onReturnFocus: () => { try { Activate(); MainListBox.Focus(); } catch { } });
+                e.Handled = true;
+                return;
+            }
+            if (PinnedListBox.SelectedItem is FileEntry pfe)
+            {
+                QuickPreviewEntry(pfe, onReturnFocus: () => { try { Activate(); PinnedListBox.Focus(); } catch { } });
+                e.Handled = true;
+                return;
+            }
         }
 
         if (e.Key == Key.Enter && !SearchBox.IsFocused && WallpaperDrawer.Visibility != Visibility.Visible && SettingsDrawer.Visibility != Visibility.Visible)

@@ -102,6 +102,7 @@ public sealed class ShellPreviewHost : HwndHost
     private bool _failedNotified;
 
     public bool LoadSucceeded { get; private set; }
+    public Action? OnLoadSucceeded { get; set; }
     public Action? OnLoadFailed { get; set; }
 
     public ShellPreviewHost(string filePath, Guid handlerClsid)
@@ -259,6 +260,8 @@ public sealed class ShellPreviewHost : HwndHost
                 _handler.SetWindow(_hostHwnd, ref cr);
                 _handler.DoPreview();
                 LoadSucceeded = true;
+                var okCb = OnLoadSucceeded;
+                if (okCb != null) Dispatcher.BeginInvoke(okCb);
             }
             else
             {

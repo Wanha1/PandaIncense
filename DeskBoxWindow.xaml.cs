@@ -42,6 +42,9 @@ public partial class DeskBoxWindow : Window
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmFlush();
 
@@ -1863,14 +1866,40 @@ public partial class DeskBoxWindow : Window
     {
         var list = FileListBox.Items.OfType<FileEntry>().ToList();
         int idx = list.FindIndex(x => string.Equals(x.FullPath, fe.FullPath, StringComparison.OrdinalIgnoreCase));
-        _host.QuickPreviewEntryPublic(fe, list, idx, nextFe =>
-        {
-            Dispatcher.BeginInvoke(() =>
+        _host.QuickPreviewEntryPublic(
+            fe,
+            list,
+            idx,
+            nextFe =>
             {
-                FileListBox.SelectedItem = nextFe;
-                FileListBox.ScrollIntoView(nextFe);
+                Dispatcher.BeginInvoke(() =>
+                {
+                    FileListBox.SelectedItem = nextFe;
+                    FileListBox.ScrollIntoView(nextFe);
+                });
+            },
+            () =>
+            {
+                try
+                {
+                    if (IsVisible)
+                    {
+                        var hwnd = new WindowInteropHelper(this).Handle;
+                        if (hwnd != IntPtr.Zero) SetForegroundWindow(hwnd);
+                        Activate();
+                        if (FileListBox.SelectedIndex >= 0 &&
+                            FileListBox.ItemContainerGenerator.ContainerFromIndex(FileListBox.SelectedIndex) is ListBoxItem lbi)
+                        {
+                            lbi.Focus();
+                        }
+                        else
+                        {
+                            FileListBox.Focus();
+                        }
+                    }
+                }
+                catch { }
             });
-        });
     }
 
     private void ApplyFilter()
@@ -2598,21 +2627,36 @@ public partial class DeskBoxWindow : Window
 
         _deferSingleSelectOnMouseUp = false;
         _isDraggingFilesOut = true;
+        TryGetCurrentWindowRectDips(out var savedRect);
         bool dodged = false;
         System.Windows.GiveFeedbackEventHandler feedbackHandler = (_, _) =>
         {
-            bool outside = !IsCursorInsideWindowBounds(-4.0);
-            if (outside && !dodged)
+            if (!dodged && !IsCursorInsideWindowBounds(-4.0))
             {
                 dodged = true;
-                RootGlass.Opacity = 0.14;
-                SetBlurState(false);
-            }
-            else if (!outside && dodged)
-            {
-                dodged = false;
-                RootGlass.Opacity = 1.0;
-                SetBlurState(true);
+                var wa = GetWorkAreaDips();
+                double parkLeft;
+                double parkTop;
+                if (BoxConfig.EdgeDockMode == "Right" && CanSlideFromRight(wa))
+                {
+                    parkLeft = wa.Right + 14;
+                    parkTop = savedRect.Top;
+                }
+                else if (CanSlideFromTop(wa))
+                {
+                    parkLeft = savedRect.Left;
+                    parkTop = wa.Top - savedRect.Height - 14;
+                }
+                else
+                {
+                    parkLeft = -32000;
+                    parkTop = -32000;
+                }
+
+                // Keep Visibility = Visible so OLE DoDragDrop stays alive while avoiding the black DirectX backbuffer
+                _isApplyingBounds = true;
+                try { ApplyBoundsAtomic(parkLeft, parkTop, savedRect.Width, savedRect.Height); }
+                finally { _isApplyingBounds = false; }
             }
         };
         FileListBox.GiveFeedback += feedbackHandler;
@@ -2626,13 +2670,26 @@ public partial class DeskBoxWindow : Window
         finally
         {
             FileListBox.GiveFeedback -= feedbackHandler;
-            RootGlass.Opacity = 1.0;
-            SetBlurState(true);
             _isDraggingFilesOut = false;
             _canStartFileDrag = false;
-            if (dodged && !_isPeeking && BoxConfig.EdgeDockMode is "Top" or "Right" && !IsCursorInsideWindowBounds(4.0))
+            if (dodged)
             {
-                DockToEdgeHidden(animate: true);
+                if (!_isPeeking && BoxConfig.EdgeDockMode is "Top" or "Right")
+                {
+                    DockToEdgeHidden(animate: false);
+                    _host.NotifyDrawerHiddenForTrim();
+                }
+                else
+                {
+                    _isApplyingBounds = true;
+                    try
+                    {
+                        Left = savedRect.Left;
+                        Top = savedRect.Top;
+                        ApplyBoundsAtomic(savedRect.Left, savedRect.Top, savedRect.Width, savedRect.Height);
+                    }
+                    finally { _isApplyingBounds = false; }
+                }
             }
         }
     }

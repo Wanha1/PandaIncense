@@ -71,10 +71,12 @@ public partial class QuickPreviewWindow : Window
     private readonly IReadOnlyList<FileEntry>? _siblingList;
     private int _currentIndex;
     private readonly Action<FileEntry>? _onNavigateSelection;
+    private readonly Action<string>? _onClosedBySpace;
 
     private ShellPreviewHost? _shellHost;
     private Guid? _shellClsid;
     private bool _usingBuiltInMode;
+    private bool _userLockedFastMode;
     private DispatcherTimer? _mediaTimer;
     private bool _isPlaying;
     private bool _isDraggingSeek;
@@ -90,7 +92,8 @@ public partial class QuickPreviewWindow : Window
         Func<Action<string>, Task<(bool Ok, string Message)>>? onInstallQuickLook = null,
         IReadOnlyList<FileEntry>? siblingList = null,
         int currentIndex = -1,
-        Action<FileEntry>? onNavigateSelection = null)
+        Action<FileEntry>? onNavigateSelection = null,
+        Action<string>? onClosedBySpace = null)
     {
         InitializeComponent();
         _filePath = entry.FullPath;
@@ -100,6 +103,7 @@ public partial class QuickPreviewWindow : Window
         _siblingList = siblingList;
         _currentIndex = currentIndex;
         _onNavigateSelection = onNavigateSelection;
+        _onClosedBySpace = onClosedBySpace;
         _openedTick = Environment.TickCount64;
 
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -356,20 +360,29 @@ public partial class QuickPreviewWindow : Window
             return;
         }
 
-        // 6. Office (.docx / .xlsx / .xlsm / .pptx): instant 40ms styled built-in view by default!
-        // User can click "📄 原版排版" anytime to mount Microsoft's native previewer (zero white-box wait).
+        // 6. Office (.docx / .xlsx / .xlsm / .pptx): instant 40ms styled built-in view first,
+        // then seamlessly auto-upgrade to Microsoft's native original layout after a short grace delay.
         var clsid = ShellPreviewHost.FindPreviewHandlerClsid(ext);
         bool isInstantOffice = WordExts.Contains(ext) || ExcelExts.Contains(ext) || PptExts.Contains(ext);
         if (isInstantOffice)
         {
             _shellClsid = clsid;
             _usingBuiltInMode = true;
+            LoadBuiltInFallback(entry, ext, shellFailed: false);
             if (clsid.HasValue)
             {
                 TogglePreviewModeBtn.Visibility = Visibility.Visible;
-                TogglePreviewModeBtn.Content = "📄 原版排版";
+                if (_userLockedFastMode)
+                {
+                    TogglePreviewModeBtn.Content = "📄 原版排版";
+                }
+                else
+                {
+                    TogglePreviewModeBtn.Content = "⏳ 原版加载中...";
+                    int seq = _loadSeq;
+                    _ = ScheduleProgressiveShellUpgradeAsync(entry, ext, clsid.Value, seq);
+                }
             }
-            LoadBuiltInFallback(entry, ext, shellFailed: false);
             return;
         }
 
@@ -440,43 +453,102 @@ public partial class QuickPreviewWindow : Window
         catch { }
     }
 
-    private void MountShellPreviewAsync(FileEntry entry, string ext, Guid clsid, bool hasFastBuiltIn)
+    private async Task ScheduleProgressiveShellUpgradeAsync(FileEntry entry, string ext, Guid clsid, int seq)
     {
-        HideAllPreviewViews();
+        try
+        {
+            await Task.Delay(180);
+        }
+        catch { return; }
+        if (_isClosed || seq != _loadSeq || _userLockedFastMode) return;
+
+        await Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed || seq != _loadSeq || _userLockedFastMode) return;
+            _usingBuiltInMode = false;
+            TogglePreviewModeBtn.Content = "⚡ 极速速览";
+            MountShellPreviewAsync(entry, ext, clsid, hasFastBuiltIn: true, keepCurrentViewVisible: true);
+        });
+    }
+
+    private void MountShellPreviewAsync(FileEntry entry, string ext, Guid clsid, bool hasFastBuiltIn, bool keepCurrentViewVisible = false)
+    {
+        int seq = _loadSeq;
         DisposeShellHost();
-        LoadingText.Text = hasFastBuiltIn
-            ? "正在加载原版排版预览（可点右上角「⚡ 极速速览」瞬间查看）..."
-            : "正在加载原版排版预览...";
-        LoadingText.Visibility = Visibility.Visible;
-        FooterPath.Text = $"系统原版预览  ·  {entry.FullPath}   ·   空格 / Esc 关闭 · Enter 打开";
+        if (!keepCurrentViewVisible)
+        {
+            HideAllPreviewViews();
+            LoadingText.Text = hasFastBuiltIn
+                ? "正在加载原版排版预览（可点右上角「⚡ 极速速览」瞬间查看）..."
+                : "正在加载原版排版预览...";
+            LoadingText.Visibility = Visibility.Visible;
+            FooterPath.Text = $"系统原版预览  ·  {entry.FullPath}   ·   空格 / Esc 关闭 · Enter 打开";
+        }
+        else
+        {
+            FooterPath.Text = $"正在切换至微软原版排版...  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置";
+        }
 
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
-            if (_isClosed || _usingBuiltInMode) return;
+            if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
             try
             {
                 var host = new ShellPreviewHost(entry.FullPath, clsid)
                 {
+                    OnLoadSucceeded = () =>
+                    {
+                        if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
+                        LoadingText.Visibility = Visibility.Collapsed;
+                        WordFlowPreview.Visibility = Visibility.Collapsed;
+                        WordFlowPreview.Document = null;
+                        ExcelPreviewPanel.Visibility = Visibility.Collapsed;
+                        TextPreview.Visibility = Visibility.Collapsed;
+                        MetaPreview.Visibility = Visibility.Collapsed;
+                        TogglePreviewModeBtn.Content = "⚡ 极速速览";
+                        FooterPath.Text = $"系统原版排版  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
+                    },
                     OnLoadFailed = () =>
                     {
-                        if (_isClosed || _usingBuiltInMode) return;
+                        if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
                         DisposeShellHost();
                         ShellHostContainer.Visibility = Visibility.Collapsed;
                         LoadingText.Visibility = Visibility.Collapsed;
-                        LoadBuiltInFallback(entry, ext, shellFailed: true);
+                        _usingBuiltInMode = true;
+                        TogglePreviewModeBtn.Content = "📄 原版排版";
+                        bool builtInVisible = WordFlowPreview.Visibility == Visibility.Visible
+                                              || ExcelPreviewPanel.Visibility == Visibility.Visible
+                                              || TextPreview.Visibility == Visibility.Visible;
+                        if (!keepCurrentViewVisible || !builtInVisible)
+                        {
+                            LoadBuiltInFallback(entry, ext, shellFailed: true);
+                        }
+                        else
+                        {
+                            FooterPath.Text = $"原版预览器加载失败，已保留极速速览  ·  {entry.FullPath}";
+                        }
                     }
                 };
                 _shellHost = host;
                 ShellHostContainer.Children.Clear();
                 ShellHostContainer.Children.Add(host);
                 ShellHostContainer.Visibility = Visibility.Visible;
-                LoadingText.Visibility = Visibility.Collapsed;
+                if (!keepCurrentViewVisible) LoadingText.Visibility = Visibility.Collapsed;
             }
             catch
             {
                 DisposeShellHost();
+                ShellHostContainer.Visibility = Visibility.Collapsed;
                 LoadingText.Visibility = Visibility.Collapsed;
-                LoadBuiltInFallback(entry, ext, shellFailed: true);
+                _usingBuiltInMode = true;
+                TogglePreviewModeBtn.Content = "📄 原版排版";
+                bool builtInVisible = WordFlowPreview.Visibility == Visibility.Visible
+                                      || ExcelPreviewPanel.Visibility == Visibility.Visible
+                                      || TextPreview.Visibility == Visibility.Visible;
+                if (!keepCurrentViewVisible || !builtInVisible)
+                {
+                    LoadBuiltInFallback(entry, ext, shellFailed: true);
+                }
             }
         });
     }
@@ -485,19 +557,30 @@ public partial class QuickPreviewWindow : Window
     {
         if (_fileEntry == null || !_shellClsid.HasValue) return;
         string ext = (Path.GetExtension(_fileEntry.FullPath) ?? string.Empty).ToLowerInvariant();
-        if (!_usingBuiltInMode)
+        bool waitingForUpgrade = TogglePreviewModeBtn.Content?.ToString()?.StartsWith("⏳", StringComparison.Ordinal) == true;
+        if (!_usingBuiltInMode || waitingForUpgrade)
         {
+            _userLockedFastMode = true;
             _usingBuiltInMode = true;
+            Interlocked.Increment(ref _loadSeq);
             DisposeShellHost();
-            HideAllPreviewViews();
+            ShellHostContainer.Visibility = Visibility.Collapsed;
             TogglePreviewModeBtn.Content = "📄 原版排版";
-            LoadBuiltInFallback(_fileEntry, ext, shellFailed: false);
+            bool builtInVisible = WordFlowPreview.Visibility == Visibility.Visible
+                                  || ExcelPreviewPanel.Visibility == Visibility.Visible
+                                  || TextPreview.Visibility == Visibility.Visible;
+            if (!builtInVisible)
+            {
+                HideAllPreviewViews();
+                LoadBuiltInFallback(_fileEntry, ext, shellFailed: false);
+            }
         }
         else
         {
+            _userLockedFastMode = false;
             _usingBuiltInMode = false;
             TogglePreviewModeBtn.Content = "⚡ 极速速览";
-            MountShellPreviewAsync(_fileEntry, ext, _shellClsid.Value, hasFastBuiltIn: true);
+            MountShellPreviewAsync(_fileEntry, ext, _shellClsid.Value, hasFastBuiltIn: true, keepCurrentViewVisible: true);
         }
     }
 
@@ -529,6 +612,7 @@ public partial class QuickPreviewWindow : Window
     {
         if (ExcelExts.Contains(ext))
         {
+            int seq = _loadSeq;
             LoadingText.Visibility = Visibility.Visible;
             string path = entry.FullPath;
             _ = Task.Run(() =>
@@ -538,7 +622,7 @@ public partial class QuickPreviewWindow : Window
                     var sheets = DocumentPreviewParser.ParseExcel(path);
                     Dispatcher.BeginInvoke(() =>
                     {
-                        if (_isClosed) return;
+                        if (_isClosed || seq != _loadSeq || !_usingBuiltInMode) return;
                         LoadingText.Visibility = Visibility.Collapsed;
                         if (sheets.Count == 0)
                         {
@@ -552,7 +636,7 @@ public partial class QuickPreviewWindow : Window
                 {
                     Dispatcher.BeginInvoke(() =>
                     {
-                        if (_isClosed) return;
+                        if (_isClosed || seq != _loadSeq || !_usingBuiltInMode) return;
                         LoadingText.Visibility = Visibility.Collapsed;
                         ShowMetadataFallback(entry, $"表格快速解析失败（{ex.Message}），可按 Enter 用 Excel/WPS 打开。");
                     });
@@ -569,7 +653,7 @@ public partial class QuickPreviewWindow : Window
             string path = entry.FullPath;
             Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
             {
-                if (_isClosed || seq != _loadSeq) return;
+                if (_isClosed || seq != _loadSeq || !_usingBuiltInMode) return;
                 try
                 {
                     var flowDoc = DocumentPreviewParser.BuildWordFlowDocument(path, _darkTheme);
@@ -623,6 +707,7 @@ public partial class QuickPreviewWindow : Window
 
     private void LoadTextAsync(Func<string> loader, FileEntry entry, string modeLabel)
     {
+        int seq = _loadSeq;
         LoadingText.Visibility = Visibility.Visible;
         _ = Task.Run(() =>
         {
@@ -631,7 +716,8 @@ public partial class QuickPreviewWindow : Window
                 string text = loader();
                 Dispatcher.BeginInvoke(() =>
                 {
-                    if (_isClosed) return;
+                    if (_isClosed || seq != _loadSeq) return;
+                    if (_shellHost != null && !_usingBuiltInMode) return;
                     LoadingText.Visibility = Visibility.Collapsed;
                     TextPreview.Text = text;
                     TextPreview.Visibility = Visibility.Visible;
@@ -642,7 +728,8 @@ public partial class QuickPreviewWindow : Window
             {
                 Dispatcher.BeginInvoke(() =>
                 {
-                    if (_isClosed) return;
+                    if (_isClosed || seq != _loadSeq) return;
+                    if (_shellHost != null && !_usingBuiltInMode) return;
                     LoadingText.Visibility = Visibility.Collapsed;
                     ShowMetadataFallback(entry, $"快速解析失败（{ex.Message}），按 Enter 用默认程序打开。");
                 });
@@ -987,15 +1074,20 @@ public partial class QuickPreviewWindow : Window
         {
             // Zero-delay double-Space opens containing folder; single-Space after reading closes cleanly!
             long elapsed = Environment.TickCount64 - _openedTick;
-            if (_wallpaperEntry == null && elapsed <= 340)
+            if (_wallpaperEntry == null && elapsed <= 360)
             {
                 e.Handled = true;
                 Close();
                 RevealBtn_Click(sender, e);
                 return;
             }
-            Close();
+            string closedPath = _filePath;
             e.Handled = true;
+            Close();
+            if (_wallpaperEntry == null)
+            {
+                _onClosedBySpace?.Invoke(closedPath);
+            }
             return;
         }
         if (e.Key == Key.Escape)
