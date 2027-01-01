@@ -4,6 +4,17 @@
 
 ---
 
+## v3.14.0-rc1 *(Pre-release 验收版)* — 零安装真秒开回归 · 商业级质量门禁 · 内存与搜索极致提速 (2027-01-02)
+> 商业化发布流程的首个候选验收版（标记 `Pre-release`，不会打扰现有 `v3.13.0` 正式版用户自动更新）。通过实机/沙盒验收后转正发布 `v3.14.0` 养老封板版。
+
+- **回归「零安装看冷门格式」初心**：移除预览降级卡上的 QuickLook / PowerToys 推销按钮（仅保留于设置→插件中心供自选）；新增 **`.rtf`**（免写字板/Word）与 **`.odt / .ods / .odp`**（免 LibreOffice）零依赖原生预览。
+- **macOS 级单例热复用预览窗**：`QuickPreviewWindow` 改为热复用并彻底清理大对象引用（40 轮压测私有内存增量从 `+67.0 MB` 降至 **`+6.8 MB`**，GDI/USER/线程增量均为 `0`）；根治 WebView2 3× `about:blank` 导航风暴与 `NavigationId` 串台（暖开提速至 `pdf 40ms` / `html 120KB 43ms` / `md 45ms` / `svg 37ms`）；闲置 90 秒自动回收 Chromium 后台进程。
+- **恢复 Word / Excel 真秒开与零闪烁**：默认启用极速内置引擎（`xlsx` 从 `1,038ms` 降至 **`47ms`**，`docx` 从 `155ms` 降至 **`82ms`**），右上角可一键切「原版排版」并持久化记忆；新增 **120ms 延迟加载指示器**与小图/短文同步快路径，快文件零闪烁直接弹出。
+- **Windows 全盘搜索最高 292× 提速**：改为 `CONTAINS` 倒排全文索引优先 + `CommandTimeout=2s` + 有界 `LIKE` 兜底（实测 `'2027'` 从 `14,625ms` 降至 **`50ms`**，`'西河'` 从 `672ms` 降至 **`11ms`**）。
+- **全局搜索热唤起提速**：`QuickSearchWindow.ShowAndFocus()` 去重刷新与定位调用，从 `72.5ms` 降至 **`27.8ms`**（含渲染 `31.2ms`）。
+- **脏文件友好兜底 & 并发稳定性**：识别加密 OLE2（`OLE2_ENCRYPTED`）提示密码保护、识别 ERP HTML 伪装 `.xls/.xlsx` 直渲美观表格（防下载弹窗）、友好提示 0 字节空文件；修复 `IconHelper` 高并发 Shell COM 竞态与误缓存 `null` 问题；`ShellPreviewHost` 延后 `SW_SHOW` 防止空白 Win32 句柄遮挡加载层；支持 `v3.14.0-rc1` 自动检测升级至未来 `v3.14.0` 正式版。
+- **商业级自动化测试门禁**：新增 `DeskWorkbench.Tests`（**37/37 全绿**：31 项 CI 无头门禁 + 6 项 `FlaUI.UIA3` / 动画 / Z-Order / 主题边界 / 40 轮压测），`.github/workflows/release.yml` 强制门禁且对含 `-` 的 tag 自动标记 `--prerelease`。
+
 ## v3.13.0 — 丝滑手感与防卡顿死机根治 · GitHub 门面焕新 (2027-01-02)
 - **根治悬停抽屉层级 BUG**：修复从顶边呼出「最近打开」等抽屉时偶发卡在浏览器/软件下层的问题（同步双 `IsPeeking` 状态、`SWP_NOOWNERZORDER | SWP_FRAMECHANGED` 强制置顶并在滑入首尾帧二次巩固）。
 - **Listary 级全局搜索（< 10ms 瞬开）**：`QuickSearchWindow` 改为单例预热复用（不再每次销毁重建窗口），开始菜单应用与图标改为后台静默缓存，补齐高频打开频次加权。

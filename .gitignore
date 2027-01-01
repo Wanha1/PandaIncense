@@ -18,3 +18,7 @@ selftest*.txt
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# QA & benchmark outputs
+BenchmarkDotNet.Artifacts/
+TestResults/

@@ -19,12 +19,33 @@ public static class AppInfo
     public const string GitHubReleasesUrl = "https://github.com/Wanha1/PandaIncense/releases/latest";
     public const string DefaultUpdateFeedUrl = "https://api.github.com/repos/Wanha1/PandaIncense/releases/latest";
 
-    public static Version RawVersion { get; } = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(3, 13, 0, 0);
+    public static Version RawVersion { get; } = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(3, 14, 0, 0);
+    public static string InformationalVersion { get; } = ResolveInformationalVersion();
+    public static bool IsPreRelease { get; } = InformationalVersion.Contains('-', StringComparison.Ordinal);
     public static string Version { get; } = ResolveVersion();
+
+    private static string ResolveInformationalVersion()
+    {
+        var attr = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+        string? info = attr?.InformationalVersion?.Trim();
+        if (!string.IsNullOrWhiteSpace(info))
+        {
+            int plusIdx = info.IndexOf('+');
+            if (plusIdx > 0) info = info[..plusIdx];
+            return info;
+        }
+        var v = RawVersion ?? new Version(3, 14, 0, 0);
+        return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+    }
 
     private static string ResolveVersion()
     {
-        var v = RawVersion ?? new Version(3, 13, 0, 0);
+        string info = InformationalVersion;
+        if (info.Contains('-', StringComparison.Ordinal))
+        {
+            return info.StartsWith('v') || info.StartsWith('V') ? $"v{info[1..]}" : $"v{info}";
+        }
+        var v = RawVersion ?? new Version(3, 14, 0, 0);
         return $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
     }
 

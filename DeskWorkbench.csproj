@@ -9,9 +9,10 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>DeskWorkbench</AssemblyName>
     <RootNamespace>DeskWorkbench</RootNamespace>
-    <Version>3.13.0</Version>
-    <AssemblyVersion>3.13.0.0</AssemblyVersion>
-    <FileVersion>3.13.0.0</FileVersion>
+    <Version>3.14.0-rc1</Version>
+    <AssemblyVersion>3.14.0.0</AssemblyVersion>
+    <FileVersion>3.14.0.0</FileVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildProjectDirectory)=/PandaIncense/</PathMap>
     <AssemblyTitle>熊猫烧香 - Win11 原生桌面整理、165Hz 隐身抽屉与融合壁纸工作台</AssemblyTitle>
@@ -24,7 +25,21 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredCompilation>true</TieredCompilation>
+    <DefaultItemExcludes>$(DefaultItemExcludes);DeskWorkbench.Tests\**;BenchmarkDotNet.Artifacts\**</DefaultItemExcludes>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="DeskWorkbench.Tests\**" />
+    <Page Remove="DeskWorkbench.Tests\**" />
+    <None Remove="DeskWorkbench.Tests\**" />
+    <EmbeddedResource Remove="DeskWorkbench.Tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>DeskWorkbench.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
 
   <ItemGroup>
     <Using Include="System.Windows.Controls.ContextMenu" Alias="ContextMenu" />

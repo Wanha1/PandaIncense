@@ -134,7 +134,7 @@ public static class UpdateService
 
             var parsedLatest = ParseVersion(rawVer);
             var currentNorm = NormalizeVersion(AppInfo.RawVersion);
-            if (parsedLatest != null && parsedLatest > currentNorm)
+            if (IsNewerVersion(rawVer, currentNorm, AppInfo.IsPreRelease) && parsedLatest != null)
             {
                 string displayVer = FormatVersion(parsedLatest);
                 return new UpdateCheckResult(
@@ -199,7 +199,7 @@ public static class UpdateService
             if (parsed == null) return null;
 
             var currentNorm = NormalizeVersion(AppInfo.RawVersion);
-            if (parsed <= currentNorm)
+            if (!IsNewerVersion(tag, currentNorm, AppInfo.IsPreRelease))
             {
                 return new UpdateCheckResult(
                     HasUpdate: false,
@@ -235,7 +235,7 @@ public static class UpdateService
         }
     }
 
-    private static void PickBestGitHubAsset(
+    internal static void PickBestGitHubAsset(
         JsonElement assets,
         bool preferStandalone,
         out string? pickedUrl,
@@ -566,18 +566,25 @@ public static class UpdateService
             using var resp = await ApiHttp.GetAsync(checksumsUrl, ct);
             if (!resp.IsSuccessStatusCode) return null;
             string text = await resp.Content.ReadAsStringAsync(ct);
-            foreach (var rawLine in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var line = rawLine.Trim();
-                var parts = line.Split(new[] { ' ', '\t', '*' }, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length >= 2 && parts[0].Length == 64 &&
-                    parts[^1].Equals(assetName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return parts[0];
-                }
-            }
+            return ParseExpectedSha256FromText(text, assetName);
         }
         catch { }
+        return null;
+    }
+
+    internal static string? ParseExpectedSha256FromText(string checksumsText, string assetName)
+    {
+        if (string.IsNullOrWhiteSpace(checksumsText) || string.IsNullOrWhiteSpace(assetName)) return null;
+        foreach (var rawLine in checksumsText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = rawLine.Trim();
+            var parts = line.Split(new[] { ' ', '\t', '*' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && parts[0].Length == 64 &&
+                parts[^1].Equals(assetName, StringComparison.OrdinalIgnoreCase))
+            {
+                return parts[0];
+            }
+        }
         return null;
     }
 
@@ -617,13 +624,32 @@ public static class UpdateService
             : null;
     }
 
-    private static Version NormalizeVersion(Version v) =>
+    internal static Version NormalizeVersion(Version v) =>
         new(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision));
 
-    private static string FormatVersion(Version v) =>
+    internal static string FormatVersion(Version v) =>
         $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
 
-    private static Version? ParseVersion(string raw)
+    internal static bool IsNewerVersion(string latestRaw, Version currentNorm, bool currentIsPreRelease)
+    {
+        var latestNorm = ParseVersion(latestRaw);
+        if (latestNorm == null) return false;
+        var normCur = NormalizeVersion(currentNorm);
+        if (latestNorm > normCur) return true;
+        if (latestNorm == normCur && currentIsPreRelease && !IsPreReleaseTag(latestRaw)) return true;
+        return false;
+    }
+
+    internal static bool IsPreReleaseTag(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        string s = raw.Trim();
+        int plus = s.IndexOf('+');
+        if (plus > 0) s = s[..plus];
+        return s.Contains('-', StringComparison.Ordinal);
+    }
+
+    internal static Version? ParseVersion(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
         string cleaned = raw.Trim().TrimStart('v', 'V');

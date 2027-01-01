@@ -58,14 +58,62 @@ public static class DocumentPreviewParser
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            Span<byte> buf = stackalloc byte[4];
-            int n = fs.Read(buf);
+            byte[] buf = new byte[8192];
+            int n = fs.Read(buf, 0, buf.Length);
             if (n < 4) return "OTHER";
             if (buf[0] == 0x50 && buf[1] == 0x4B && buf[2] == 0x03 && buf[3] == 0x04) return "ZIP";
-            if (buf[0] == 0xD0 && buf[1] == 0xCF && buf[2] == 0x11 && buf[3] == 0xE0) return "OLE2";
+            if (buf[0] == 0xD0 && buf[1] == 0xCF && buf[2] == 0x11 && buf[3] == 0xE0)
+            {
+                if (ContainsMarkerAsciiOrUtf16(buf, n, "EncryptedPackage") ||
+                    ContainsMarkerAsciiOrUtf16(buf, n, "EncryptionInfo"))
+                {
+                    return "OLE2_ENCRYPTED";
+                }
+                return "OLE2";
+            }
+
+            string head = DecodeLeadingTextForSniff(buf, n).TrimStart();
+            if (head.Length > 0)
+            {
+                if (head.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase) ||
+                    head.StartsWith("<html", StringComparison.OrdinalIgnoreCase) ||
+                    head.StartsWith("<table", StringComparison.OrdinalIgnoreCase) ||
+                    head.StartsWith("<head", StringComparison.OrdinalIgnoreCase) ||
+                    head.StartsWith("<meta", StringComparison.OrdinalIgnoreCase) ||
+                    head.StartsWith("<style", StringComparison.OrdinalIgnoreCase) ||
+                    head.StartsWith("<tr", StringComparison.OrdinalIgnoreCase) ||
+                    head.StartsWith("<div", StringComparison.OrdinalIgnoreCase))
+                {
+                    return "HTML";
+                }
+                if (head.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) &&
+                    (head.Contains("xmlns:ss=", StringComparison.OrdinalIgnoreCase) ||
+                     head.Contains("<workbook", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return "HTML";
+                }
+            }
         }
         catch { }
         return "OTHER";
+    }
+
+    private static bool ContainsMarkerAsciiOrUtf16(byte[] buf, int count, string marker)
+    {
+        var span = buf.AsSpan(0, count);
+        byte[] ascii = Encoding.ASCII.GetBytes(marker);
+        if (span.IndexOf(ascii) >= 0) return true;
+        byte[] utf16 = Encoding.Unicode.GetBytes(marker);
+        return span.IndexOf(utf16) >= 0;
+    }
+
+    private static string DecodeLeadingTextForSniff(byte[] buf, int count)
+    {
+        if (count >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF)
+            return Encoding.UTF8.GetString(buf, 3, Math.Min(count - 3, 1024));
+        if (count >= 2 && buf[0] == 0xFF && buf[1] == 0xFE)
+            return Encoding.Unicode.GetString(buf, 2, Math.Min(count - 2, 2048));
+        return Encoding.UTF8.GetString(buf, 0, Math.Min(count, 1024));
     }
 
     public static List<ExcelSheetPreview> ParseExcel(string path, int maxSheets = 8, int maxRows = 120, int maxCols = 24)
@@ -1658,5 +1706,51 @@ public static class DocumentPreviewParser
         html = Regex.Replace(html, @"(?<!\*)\*([^*]+)\*(?!\*)", "<em>$1</em>");
         html = Regex.Replace(html, @"\[([^\]]+)\]\((https?://[^\s\)]+)\)", "<a href=\"$2\">$1</a>");
         return html;
+    }
+
+    /// <summary>
+    /// Zero-dependency parser for OpenDocument files (.odt / .ods / .odp) used by LibreOffice / WPS.
+    /// </summary>
+    public static string ParseOpenDocument(string path, int maxChars = 40000)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
+        var entry = zip.GetEntry("content.xml");
+        if (entry == null) return "未找到开放文档正文内容（content.xml）";
+
+        using var stream = entry.Open();
+        var doc = XDocument.Load(stream);
+        var sb = new StringBuilder();
+
+        foreach (var el in doc.Descendants())
+        {
+            if (sb.Length >= maxChars)
+            {
+                sb.AppendLine("\n... (文档较长，仅快速预览前 40,000 字，按 Enter 用默认软件查看完整内容)");
+                break;
+            }
+
+            string local = el.Name.LocalName;
+            if (local == "table-row")
+            {
+                var cells = el.Elements()
+                    .Where(c => c.Name.LocalName is "table-cell" or "covered-table-cell")
+                    .Select(c => string.Concat(c.Descendants().Where(d => d.Name.LocalName == "p").Select(p => p.Value.Trim())).Trim())
+                    .ToList();
+                while (cells.Count > 0 && string.IsNullOrEmpty(cells[^1])) cells.RemoveAt(cells.Count - 1);
+                if (cells.Count > 0) sb.AppendLine(string.Join("  |  ", cells));
+            }
+            else if ((local is "p" or "h") && !el.Ancestors().Any(a => a.Name.LocalName == "table-row"))
+            {
+                string line = el.Value.TrimEnd();
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    if (local == "h") sb.AppendLine($"【{line}】");
+                    else sb.AppendLine(line);
+                }
+            }
+        }
+
+        return sb.Length > 0 ? sb.ToString() : "（开放文档为空或仅包含图片对象）";
     }
 }

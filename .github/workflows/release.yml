@@ -22,6 +22,11 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Run Commercial Quality Gate Tests (CI Suite)
+        shell: pwsh
+        run: |
+          dotnet test DeskWorkbench.Tests/DeskWorkbench.Tests.csproj -c Release --filter "Category!=UI" --nologo --logger "console;verbosity=normal"
+
       - name: Build & publish lightweight single-file EXE
         shell: pwsh
         run: |
@@ -74,9 +79,18 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
+          $isPre = $tag -match '-'
+          $extraArgs = @()
+          if ($isPre) {
+            $extraArgs += "--prerelease"
+            $title = "熊猫烧香 $tag (预发布验收版)"
+          } else {
+            $title = "熊猫烧香 $tag"
+          }
           gh release create $tag `
             "release_out/PandaIncense-win-x64.exe" `
             "release_out/PandaIncense-win-x64-standalone.exe" `
             "release_out/SHA256SUMS.txt" `
-            --title "熊猫烧香 $tag" `
-            --generate-notes
+            --title $title `
+            --generate-notes `
+            @extraArgs

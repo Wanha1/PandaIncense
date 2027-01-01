@@ -246,6 +246,7 @@ public static class SystemSearchService
         if (conn == null) return null;
         const string connStr = "Provider=Search.CollatorDSO;Extended Properties=\"Application=Windows\";";
         InvokeMethod(conn, "Open", connStr);
+        try { SetProperty(conn, "CommandTimeout", 2); } catch { }
         _warmWinIndexConn = conn;
         return conn;
     }
@@ -621,21 +622,17 @@ public static class SystemSearchService
             .ToList();
         if (tokens.Count == 0) return (hits, false);
 
-        var clauses = new List<string>(tokens.Count);
-        foreach (var tok in tokens)
-        {
-            string escaped = EscapeSqlLikeLiteral(tok);
-            clauses.Add($"System.FileName LIKE '%{escaped}%'");
-        }
         int fetchTop = maxResults + 15;
-        string sql = $"SELECT TOP {fetchTop} System.ItemNameDisplay, System.ItemUrl, System.ItemPathDisplay, System.Size, System.DateModified, System.ItemType " +
-                     $"FROM SystemIndex WHERE {string.Join(" AND ", clauses)} ORDER BY System.DateModified DESC";
+        string? containsWhere = BuildContainsWhereClause(tokens);
+        string likeWhere = BuildLikeWhereClause(tokens);
+        string selectPrefix = $"SELECT TOP {fetchTop} System.ItemNameDisplay, System.ItemUrl, System.ItemPathDisplay, System.Size, System.DateModified, System.ItemType FROM SystemIndex WHERE ";
+        const string orderSuffix = " ORDER BY System.DateModified DESC";
 
         for (int attempt = 0; attempt < 2; attempt++)
         {
             if (ct.IsCancellationRequested) return (hits, false);
-            object? rs = null;
             bool failed = false;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             lock (WinIndexConnLock)
             {
@@ -645,52 +642,19 @@ public static class SystemSearchService
                     if (conn == null) return (hits, false);
                     ResetIdleCloseTimerLocked();
 
-                    if (ct.IsCancellationRequested) return (hits, false);
-
-                    rs = InvokeMethod(conn, "Execute", sql);
-                    if (rs == null) return (hits, false);
-
-                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    while (!ct.IsCancellationRequested)
+                    long stage1Ms = 0;
+                    if (!string.IsNullOrEmpty(containsWhere) && !ct.IsCancellationRequested)
                     {
-                        object? eofObj = GetProperty(rs, "EOF");
-                        if (eofObj is true) break;
+                        var sw1 = Stopwatch.StartNew();
+                        ExecuteSystemIndexSqlLocked(conn, selectPrefix + containsWhere + orderSuffix, maxResults, seen, hits, ref hasMore, ct);
+                        sw1.Stop();
+                        stage1Ms = sw1.ElapsedMilliseconds;
+                    }
 
-                        object? fields = GetProperty(rs, "Fields");
-                        if (fields == null) break;
-
-                        string? name = ReadFieldString(fields, "System.ItemNameDisplay");
-                        string? itemUrl = ReadFieldString(fields, "System.ItemUrl");
-                        string? displayPath = ReadFieldString(fields, "System.ItemPathDisplay");
-                        string fullPath = NormalizeSystemIndexPath(itemUrl, displayPath);
-                        long sizeBytes = ReadFieldLong(fields, "System.Size");
-                        DateTime modTime = ReadFieldDateTime(fields, "System.DateModified");
-                        if (modTime > DateTime.MinValue)
-                        {
-                            modTime = modTime.Kind == DateTimeKind.Local
-                                ? modTime
-                                : DateTime.SpecifyKind(modTime, DateTimeKind.Utc).ToLocalTime();
-                        }
-                        string? itemType = ReadFieldString(fields, "System.ItemType");
-
-                        if (!string.IsNullOrWhiteSpace(fullPath) && !IsNoisySystemPath(fullPath) && seen.Add(fullPath))
-                        {
-                            if (hits.Count >= maxResults)
-                            {
-                                hasMore = true;
-                                break;
-                            }
-                            bool isDir = string.Equals(itemType, "Directory", StringComparison.OrdinalIgnoreCase);
-                            if (!isDir && sizeBytes <= 0)
-                            {
-                                try { var fi = new FileInfo(fullPath); if (fi.Exists) sizeBytes = fi.Length; } catch { }
-                            }
-                            string displayName = !string.IsNullOrWhiteSpace(name) ? name : Path.GetFileName(fullPath);
-                            string dir = Path.GetDirectoryName(fullPath) ?? string.Empty;
-                            hits.Add(new SystemSearchHit(displayName, fullPath, dir, isDir, modTime, "WindowsIndex", sizeBytes));
-                        }
-
-                        InvokeMethod(rs, "MoveNext");
+                    // Stage 2 bounded fallback: only run LIKE when CONTAINS yielded fewer than 8 hits and finished quickly.
+                    if (!ct.IsCancellationRequested && hits.Count < 8 && stage1Ms < 400 && !string.IsNullOrEmpty(likeWhere))
+                    {
+                        ExecuteSystemIndexSqlLocked(conn, selectPrefix + likeWhere + orderSuffix, maxResults, seen, hits, ref hasMore, ct);
                     }
                 }
                 catch
@@ -700,11 +664,6 @@ public static class SystemSearchService
                 }
                 finally
                 {
-                    if (rs != null)
-                    {
-                        try { InvokeMethod(rs, "Close"); } catch { }
-                        try { Marshal.FinalReleaseComObject(rs); } catch { }
-                    }
                     ResetIdleCloseTimerLocked();
                 }
             }
@@ -715,6 +674,108 @@ public static class SystemSearchService
         }
 
         return (hits, hasMore);
+    }
+
+    private static void ExecuteSystemIndexSqlLocked(
+        object conn,
+        string sql,
+        int maxResults,
+        HashSet<string> seen,
+        List<SystemSearchHit> hits,
+        ref bool hasMore,
+        CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return;
+        object? rs = null;
+        try
+        {
+            rs = InvokeMethod(conn, "Execute", sql);
+            if (rs == null) return;
+
+            while (!ct.IsCancellationRequested)
+            {
+                object? eofObj = GetProperty(rs, "EOF");
+                if (eofObj is true) break;
+
+                object? fields = GetProperty(rs, "Fields");
+                if (fields == null) break;
+
+                string? name = ReadFieldString(fields, "System.ItemNameDisplay");
+                string? itemUrl = ReadFieldString(fields, "System.ItemUrl");
+                string? displayPath = ReadFieldString(fields, "System.ItemPathDisplay");
+                string fullPath = NormalizeSystemIndexPath(itemUrl, displayPath);
+                long sizeBytes = ReadFieldLong(fields, "System.Size");
+                DateTime modTime = ReadFieldDateTime(fields, "System.DateModified");
+                if (modTime > DateTime.MinValue)
+                {
+                    modTime = modTime.Kind == DateTimeKind.Local
+                        ? modTime
+                        : DateTime.SpecifyKind(modTime, DateTimeKind.Utc).ToLocalTime();
+                }
+                string? itemType = ReadFieldString(fields, "System.ItemType");
+
+                if (!string.IsNullOrWhiteSpace(fullPath) && !IsNoisySystemPath(fullPath) && seen.Add(fullPath))
+                {
+                    if (hits.Count >= maxResults)
+                    {
+                        hasMore = true;
+                        break;
+                    }
+                    bool isDir = string.Equals(itemType, "Directory", StringComparison.OrdinalIgnoreCase);
+                    if (!isDir && sizeBytes <= 0)
+                    {
+                        try { var fi = new FileInfo(fullPath); if (fi.Exists) sizeBytes = fi.Length; } catch { }
+                    }
+                    string displayName = !string.IsNullOrWhiteSpace(name) ? name : Path.GetFileName(fullPath);
+                    string dir = Path.GetDirectoryName(fullPath) ?? string.Empty;
+                    hits.Add(new SystemSearchHit(displayName, fullPath, dir, isDir, modTime, "WindowsIndex", sizeBytes));
+                }
+
+                InvokeMethod(rs, "MoveNext");
+            }
+        }
+        finally
+        {
+            if (rs != null)
+            {
+                try { InvokeMethod(rs, "Close"); } catch { }
+                try { Marshal.FinalReleaseComObject(rs); } catch { }
+            }
+        }
+    }
+
+    internal static string EscapeContainsTerm(string token)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return string.Empty;
+        return token
+            .Replace("\"", string.Empty, StringComparison.Ordinal)
+            .Replace("'", string.Empty, StringComparison.Ordinal)
+            .Replace("*", string.Empty, StringComparison.Ordinal)
+            .Trim();
+    }
+
+    internal static string? BuildContainsWhereClause(IReadOnlyList<string> tokens)
+    {
+        var clauses = new List<string>(tokens.Count);
+        foreach (var tok in tokens)
+        {
+            string escaped = EscapeContainsTerm(tok);
+            if (escaped.Length == 0) continue;
+            clauses.Add($"CONTAINS(System.FileName, '\"{escaped}*\"')");
+        }
+        return clauses.Count == 0 ? null : string.Join(" AND ", clauses);
+    }
+
+    internal static string BuildLikeWhereClause(IReadOnlyList<string> tokens)
+    {
+        var clauses = new List<string>(tokens.Count);
+        foreach (var tok in tokens)
+        {
+            string escaped = EscapeSqlLikeLiteral(tok);
+            if (escaped.Length == 0) continue;
+            clauses.Add($"System.FileName LIKE '%{escaped}%'");
+        }
+        return string.Join(" AND ", clauses);
     }
 
     private static string EscapeSqlLikeLiteral(string token)
@@ -731,6 +792,9 @@ public static class SystemSearchService
 
     private static object? GetProperty(object target, string name)
         => target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, null);
+
+    private static void SetProperty(object target, string name, object value)
+        => target.GetType().InvokeMember(name, BindingFlags.SetProperty, null, target, new[] { value });
 
     private static object? ReadFieldValue(object fields, string fieldName)
     {

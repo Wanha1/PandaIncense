@@ -383,12 +383,18 @@ public partial class MainWindow : Window
         }
         foreach (var b in _boxWindows) b.RefreshBackdrop();
 
-        // Destroy singleton QuickSearchWindow on theme change so next open picks up new brushes & icons
+        // Destroy singleton QuickSearchWindow & QuickPreviewWindow on theme change so next open picks up new brushes & icons
         if (_quickSearchWindow != null)
         {
             _quickSearchWindow.AllowPermanentClose = true;
             try { _quickSearchWindow.Close(); } catch { }
             _quickSearchWindow = null;
+        }
+        if (_activePreviewWindow != null)
+        {
+            _activePreviewWindow.AllowPermanentClose = true;
+            try { _activePreviewWindow.Close(); } catch { }
+            _activePreviewWindow = null;
         }
         _cachedStartMenuItemsUtc = DateTime.MinValue;
         WarmUpStartMenuAppsCacheAsync(force: true);
@@ -1816,6 +1822,7 @@ public partial class MainWindow : Window
 
         if (_activePreviewWindow != null)
         {
+            _activePreviewWindow.AllowPermanentClose = true;
             try { _activePreviewWindow.Close(); } catch { }
             _activePreviewWindow = null;
         }
@@ -2973,21 +2980,23 @@ public partial class MainWindow : Window
             }
         }
 
-        if (_activePreviewWindow != null && _activePreviewWindow.IsLoaded)
+        if (_activePreviewWindow != null && _activePreviewWindow.IsVisible)
         {
             bool sameFile = string.Equals(_activePreviewWindow.PreviewedFilePath, fe.FullPath, StringComparison.OrdinalIgnoreCase);
-            try { _activePreviewWindow.Close(); } catch { }
-            _activePreviewWindow = null;
             if (sameFile)
             {
-                onPreviewClosed?.Invoke();
+                _activePreviewWindow.HideForReuse();
                 return;
             }
         }
 
-        var win = new QuickPreviewWindow(
+        if (_activePreviewWindow == null)
+        {
+            _activePreviewWindow = new QuickPreviewWindow(_isDarkTheme) { AllowPermanentClose = false };
+        }
+
+        _activePreviewWindow.ShowFile(
             fe,
-            _isDarkTheme,
             onProgress => PluginManagerService.InstallOrUpdatePluginAsync("quicklook", isUpdate: false, onProgress),
             siblingList,
             currentIndex,
@@ -2998,15 +3007,19 @@ public partial class MainWindow : Window
                 _lastPreviewClosedBySpacePath = closedPath;
                 onReturnFocus?.Invoke();
             },
-            onProgress => PluginManagerService.InstallOrUpdatePluginAsync("powertoys", isUpdate: false, onProgress));
-        win.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_activePreviewWindow, win)) _activePreviewWindow = null;
-            onPreviewClosed?.Invoke();
-            ScheduleMemoryTrim(2200);
-        };
-        _activePreviewWindow = win;
-        win.Show();
+            onProgress => PluginManagerService.InstallOrUpdatePluginAsync("powertoys", isUpdate: false, onProgress),
+            preferFastOfficePreview: _config.PreferFastOfficePreview,
+            onFastOfficePrefChanged: fast =>
+            {
+                _config.PreferFastOfficePreview = fast;
+                SaveConfigDebounced();
+            },
+            onHidden: () =>
+            {
+                onPreviewClosed?.Invoke();
+                ScheduleMemoryTrim(2200);
+            },
+            onIdleWebViewDisposed: () => ScheduleMemoryTrim(800));
     }
 
     private void OpenEntry(FileEntry fe)
@@ -3616,22 +3629,26 @@ public partial class MainWindow : Window
 
     private void PreviewWallpaperEntry(WallpaperEntry entry)
     {
-        if (_activePreviewWindow != null && _activePreviewWindow.IsLoaded)
+        if (_activePreviewWindow != null && _activePreviewWindow.IsVisible)
         {
             bool same = string.Equals(_activePreviewWindow.PreviewedFilePath, entry.FullPath, StringComparison.OrdinalIgnoreCase);
-            try { _activePreviewWindow.Close(); } catch { }
-            _activePreviewWindow = null;
-            if (same) return;
+            if (same)
+            {
+                _activePreviewWindow.HideForReuse();
+                return;
+            }
         }
 
-        var win = new QuickPreviewWindow(entry, _isDarkTheme, ApplyWallpaperEntry, ToggleWallpaperFavorite);
-        win.Closed += (_, _) =>
+        if (_activePreviewWindow == null)
         {
-            if (ReferenceEquals(_activePreviewWindow, win)) _activePreviewWindow = null;
-            ScheduleMemoryTrim(2200);
-        };
-        _activePreviewWindow = win;
-        win.Show();
+            _activePreviewWindow = new QuickPreviewWindow(_isDarkTheme) { AllowPermanentClose = false };
+        }
+
+        _activePreviewWindow.ShowWallpaper(
+            entry,
+            ApplyWallpaperEntry,
+            ToggleWallpaperFavorite,
+            onHidden: () => ScheduleMemoryTrim(2200));
     }
 
     private void AddLocalWallpaperFolder_Click(object sender, RoutedEventArgs e)

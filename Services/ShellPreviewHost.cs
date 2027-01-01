@@ -16,8 +16,9 @@ namespace DeskWorkbench.Services;
 public sealed class ShellPreviewHost : HwndHost
 {
     private const int WS_CHILD = 0x40000000;
-    private const int WS_VISIBLE = 0x10000000;
     private const int WS_CLIPCHILDREN = 0x02000000;
+    private const int SW_HIDE = 0;
+    private const int SW_SHOW = 5;
     private static readonly Guid PreviewHandlerCategoryGuid = new("8895b1c6-b41f-4c1c-a562-0d564250836f");
     private static readonly Guid ShellItemGuid = new("43826d1e-e718-42ee-bc55-a1e261c37bfe");
     private static readonly Guid LegacyTxtPreviewHandlerClsid = new("1531d583-8375-4d3f-b5fb-d23bbd169f22");
@@ -82,6 +83,9 @@ public sealed class ShellPreviewHost : HwndHost
 
     [DllImport("user32.dll")]
     private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
     private static extern int SHCreateStreamOnFileEx(
@@ -196,7 +200,7 @@ public sealed class ShellPreviewHost : HwndHost
         // NEVER throws InvalidOperationException ("调度程序处理已暂停，但仍在处理消息").
         _hostHwnd = CreateWindowEx(
             0, "static", string.Empty,
-            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
+            WS_CHILD | WS_CLIPCHILDREN,
             0, 0, 1, 1,
             hwndParent.Handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
 
@@ -255,6 +259,10 @@ public sealed class ShellPreviewHost : HwndHost
     protected override void OnWindowPositionChanged(Rect rcBoundingBox)
     {
         base.OnWindowPositionChanged(rcBoundingBox);
+        if (!_didPreview && _hostHwnd != IntPtr.Zero)
+        {
+            ShowWindow(_hostHwnd, SW_HIDE);
+        }
         TryStartOrResizePreview();
     }
 
@@ -277,6 +285,7 @@ public sealed class ShellPreviewHost : HwndHost
                 _didPreview = true;
                 _handler.SetWindow(_hostHwnd, ref cr);
                 _handler.DoPreview();
+                ShowWindow(_hostHwnd, SW_SHOW);
                 LoadSucceeded = true;
                 var okCb = OnLoadSucceeded;
                 if (okCb != null) Dispatcher.BeginInvoke(okCb);

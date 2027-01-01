@@ -57,6 +57,7 @@ public partial class QuickSearchWindow : Window
     private bool _isClosing;
     private bool _isPreviewOpen;
     private bool _isContextMenuOpen;
+    private bool _suppressRefresh;
 
     private CancellationTokenSource? _diskSearchCts;
     private int _diskSearchSeq;
@@ -191,12 +192,19 @@ public partial class QuickSearchWindow : Window
         _currentDiskResults.Clear();
         _lastDiskQuery = string.Empty;
 
-        _activeScope = "ALL";
-        ScopeAll.IsChecked = true;
-        SearchInputBox.Text = string.Empty;
-        SearchHintText.Visibility = Visibility.Visible;
+        _suppressRefresh = true;
+        try
+        {
+            _activeScope = "ALL";
+            ScopeAll.IsChecked = true;
+            SearchInputBox.Text = string.Empty;
+            SearchHintText.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            _suppressRefresh = false;
+        }
 
-        RepositionOnCursorMonitor();
         SystemSearchService.WarmUpWindowsIndexAsync();
         EngineStatusText.Text = SystemSearchService.GetDefaultEngineStatusLabel();
         RefreshResults();
@@ -281,7 +289,7 @@ public partial class QuickSearchWindow : Window
 
     private void Scope_Checked(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded) return;
+        if (!IsLoaded || _suppressRefresh) return;
         _activeScope = ScopeApps.IsChecked == true ? "App"
             : ScopeRecent.IsChecked == true ? "Recent"
             : ScopeDesktop.IsChecked == true ? "Desktop"
@@ -305,6 +313,7 @@ public partial class QuickSearchWindow : Window
     private void SearchInputBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         SearchHintText.Visibility = string.IsNullOrEmpty(SearchInputBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        if (_suppressRefresh) return;
         RefreshResults();
     }
 

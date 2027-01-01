@@ -71,8 +71,13 @@ public class WallpaperService
     }
 
     public WallpaperService()
+        : this(Path.Combine(AppConfigService.ConfigDir, "Wallpapers"))
     {
-        WallpapersRootDir = Path.Combine(AppConfigService.ConfigDir, "Wallpapers");
+    }
+
+    internal WallpaperService(string customRootDir)
+    {
+        WallpapersRootDir = customRootDir;
         BingDir = Path.Combine(WallpapersRootDir, "Bing");
         InsiderDir = Path.Combine(WallpapersRootDir, "Insider");
         _bingMetaPath = Path.Combine(BingDir, "bing_meta.json");
@@ -1118,7 +1123,7 @@ public class WallpaperService
         }
     }
 
-    private void PruneOldBingWallpapers(int maxKeep, HashSet<string>? protectedPaths = null)
+    internal void PruneOldBingWallpapers(int maxKeep, HashSet<string>? protectedPaths = null)
     {
         try
         {

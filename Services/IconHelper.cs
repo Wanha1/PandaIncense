@@ -82,7 +82,8 @@ public static class IconHelper
     private static extern bool DestroyIcon(IntPtr hIcon);
 
     private const int MaxCacheEntries = 512;
-    private static readonly ConcurrentDictionary<string, ImageSource?> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object ShellIconLock = new();
+    private static readonly ConcurrentDictionary<string, ImageSource> Cache = new(StringComparer.OrdinalIgnoreCase);
 
     public static ImageSource? GetIcon(string fullPath, bool isDirectory, int targetSize = 24)
     {
@@ -100,7 +101,20 @@ public static class IconHelper
             TrimPerFileCache();
         }
 
-        return Cache.GetOrAdd(cacheKey, _ => ExtractFileIcon(fullPath, isDirectory, ext, perFile, targetSize));
+        ImageSource? extracted;
+        lock (ShellIconLock)
+        {
+            if (Cache.TryGetValue(cacheKey, out cached))
+            {
+                return cached;
+            }
+            extracted = ExtractFileIcon(fullPath, isDirectory, ext, perFile, targetSize);
+            if (extracted != null)
+            {
+                Cache[cacheKey] = extracted;
+            }
+        }
+        return extracted;
     }
 
     public static void TrimPerFileCache()
@@ -128,7 +142,14 @@ public static class IconHelper
     {
         uint siid = isRecycleBin ? (recycleEmpty ? SIID_RECYCLER : SIID_RECYCLERFULL) : SIID_DESKTOPPC;
         string key = $"STOCK:{siid}:{targetSize}";
-        return Cache.GetOrAdd(key, _ => ExtractStockIcon(siid, targetSize));
+        if (Cache.TryGetValue(key, out var cached)) return cached;
+        lock (ShellIconLock)
+        {
+            if (Cache.TryGetValue(key, out cached)) return cached;
+            var extracted = ExtractStockIcon(siid, targetSize);
+            if (extracted != null) Cache[key] = extracted;
+            return extracted;
+        }
     }
 
     public static void InvalidatePath(string fullPath)
@@ -219,7 +240,7 @@ public static class IconHelper
         {
             if (iml != null && Marshal.IsComObject(iml))
             {
-                try { Marshal.FinalReleaseComObject(iml); } catch { }
+                try { Marshal.ReleaseComObject(iml); } catch { }
             }
         }
         return null;
