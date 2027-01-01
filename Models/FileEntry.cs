@@ -175,6 +175,8 @@ public class FileEntry : INotifyPropertyChanged
         "下载" => UseDarkPalette ? BrSrcDlBgD : BrSrcDlBgL,
         "微信" => UseDarkPalette ? BrSrcWeChatBgD : BrSrcWeChatBgL,
         "文档" => UseDarkPalette ? BrSrcDocBgD : BrSrcDocBgL,
+        "全盘" => UseDarkPalette ? BrSrcDlBgD : BrSrcDlBgL,
+        "索引" => UseDarkPalette ? BrSrcDocBgD : BrSrcDocBgL,
         _ => UseDarkPalette ? BrSrcOtherBgD : BrSrcOtherBgL
     };
 
@@ -185,6 +187,8 @@ public class FileEntry : INotifyPropertyChanged
         "下载" => UseDarkPalette ? BrSrcDlFgD : BrSrcDlFgL,
         "微信" => UseDarkPalette ? BrSrcWeChatFgD : BrSrcWeChatFgL,
         "文档" => UseDarkPalette ? BrSrcDocFgD : BrSrcDocFgL,
+        "全盘" => UseDarkPalette ? BrSrcDlFgD : BrSrcDlFgL,
+        "索引" => UseDarkPalette ? BrSrcDocFgD : BrSrcDocFgL,
         _ => UseDarkPalette ? BrSrcOtherFgD : BrSrcOtherFgL
     };
 

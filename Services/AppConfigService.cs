@@ -77,6 +77,10 @@ public class WorkbenchConfig
     public double? FloatingDrawerWidth { get; set; }
     public double? FloatingDrawerHeight { get; set; }
 
+    // v3.9.0 插件与预览偏好
+    public bool PreferBuiltInPreview { get; set; } = false;
+    public bool DismissEverythingHint { get; set; } = false;
+
     [JsonIgnore]
     public bool IsFirstLaunch { get; set; }
 }
@@ -548,8 +552,12 @@ public static class AppConfigService
         var candidates = new[]
         {
             Path.Combine(userProfile, "iCloudDrive", "WXWork"),
+            Path.Combine(userProfile, "Documents", "WXWork"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "WXWork")
-        };
+        }
+        .Where(p => !string.IsNullOrWhiteSpace(p))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToArray();
 
         string? bestPath = null;
         DateTime bestNewestUtc = DateTime.MinValue;
@@ -593,7 +601,7 @@ public static class AppConfigService
                 .OrderByDescending(d => d.Name.Length == 7 && d.Name[4] == '-' && char.IsDigit(d.Name[0]) ? 1 : 0)
                 .ThenByDescending(d => d.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenByDescending(d => d.LastWriteTimeUtc)
-                .Take(3);
+                .Take(6);
 
             foreach (var md in monthDirs)
             {

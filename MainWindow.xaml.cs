@@ -516,6 +516,69 @@ public partial class MainWindow : Window
     }
     public void RecycleEntriesPublic(List<FileEntry> entries) => RecycleEntries(entries);
     public void RefreshAllDataPublic() => RefreshAllData();
+    public bool ShouldShowEverythingHint => !_config.DismissEverythingHint && !PluginManagerService.IsListaryPresent();
+
+    public void DismissEverythingHintPublic()
+    {
+        _config.DismissEverythingHint = true;
+        AppConfigService.Save(_config);
+    }
+
+    public async Task<(bool Ok, string Message)> InstallEverythingPluginPublic(Action<string>? onProgress = null)
+    {
+        var probe = PluginManagerService.ProbeEverything();
+        return await PluginManagerService.InstallOrUpdatePluginAsync("everything", isUpdate: probe.IsInstalled, onProgress);
+    }
+
+    public List<FileEntry> SearchOtherDrawersPublic(
+        string[] tokens,
+        string excludeBoxId,
+        HashSet<string> alreadySeenPaths,
+        int maxResults = 25)
+    {
+        var results = new List<FileEntry>();
+        if (tokens.Length == 0 || maxResults <= 0) return results;
+
+        static bool Matches(FileEntry fe, string[] toks)
+        {
+            foreach (var tok in toks)
+            {
+                if (!fe.Name.Contains(tok, StringComparison.OrdinalIgnoreCase) &&
+                    !fe.SourceTag.Contains(tok, StringComparison.OrdinalIgnoreCase) &&
+                    !fe.DirectoryPath.Contains(tok, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void Scan(IEnumerable<FileEntry> src)
+        {
+            foreach (var fe in src)
+            {
+                if (results.Count >= maxResults) return;
+                if (string.IsNullOrWhiteSpace(fe.FullPath) || alreadySeenPaths.Contains(fe.FullPath)) continue;
+                if (Matches(fe, tokens))
+                {
+                    alreadySeenPaths.Add(fe.FullPath);
+                    results.Add(fe);
+                }
+            }
+        }
+
+        if (!string.Equals(excludeBoxId, "recent", StringComparison.OrdinalIgnoreCase)) Scan(_recentCache);
+        if (!string.Equals(excludeBoxId, "desktop", StringComparison.OrdinalIgnoreCase)) Scan(_desktopCache);
+        if (!string.Equals(excludeBoxId, "downloads", StringComparison.OrdinalIgnoreCase)) Scan(_downloadsCache);
+        foreach (var box in _boxWindows)
+        {
+            if (box.BoxConfig.Kind == "Folder" && !string.Equals(box.BoxConfig.Id, excludeBoxId, StringComparison.OrdinalIgnoreCase))
+            {
+                Scan(box.GetCachedItems());
+            }
+        }
+        return results;
+    }
     public void ExitPeekAllPublic()
     {
         if (_config.MultiBoxMode && _isMultiBoxPeeking) TogglePeekMode();
@@ -2665,7 +2728,7 @@ public partial class MainWindow : Window
             if (WallpaperListBox.SelectedItem is WallpaperEntry we) ToggleWallpaperFavorite(we);
         };
 
-        var mReveal = new MenuItem { Header = "在资源管理器中定位图片" };
+        var mReveal = new MenuItem { Header = "打开文件位置" };
         mReveal.Click += (_, _) =>
         {
             if (WallpaperListBox.SelectedItem is WallpaperEntry we && File.Exists(we.FullPath))
@@ -2756,7 +2819,7 @@ public partial class MainWindow : Window
         var mPreview = new MenuItem { Header = "快速预览 (Space)" };
         mPreview.Click += (_, _) => { if (listBox.SelectedItem is FileEntry fe) QuickPreviewEntry(fe); };
 
-        var mReveal = new MenuItem { Header = "在资源管理器中定位" };
+        var mReveal = new MenuItem { Header = "打开文件位置" };
         mReveal.Click += (_, _) => { if (listBox.SelectedItem is FileEntry fe) RevealInExplorer(fe); };
 
         var mPin = new MenuItem { Header = "星标置顶 / 取消置顶" };
@@ -2824,15 +2887,18 @@ public partial class MainWindow : Window
 
     private void QuickPreviewEntry(FileEntry fe)
     {
-        var ql = NativeDesktopService.FindQuickLookExecutable();
-        if (!string.IsNullOrWhiteSpace(ql))
+        if (!_config.PreferBuiltInPreview)
         {
-            try
+            var ql = NativeDesktopService.FindQuickLookExecutable();
+            if (!string.IsNullOrWhiteSpace(ql))
             {
-                Process.Start(new ProcessStartInfo(ql, $"\"{fe.FullPath}\"") { UseShellExecute = true });
-                return;
+                try
+                {
+                    Process.Start(new ProcessStartInfo(ql, $"\"{fe.FullPath}\"") { UseShellExecute = true });
+                    return;
+                }
+                catch { }
             }
-            catch { }
         }
 
         if (_activePreviewWindow != null && _activePreviewWindow.IsLoaded)
@@ -2843,7 +2909,10 @@ public partial class MainWindow : Window
             if (sameFile) return;
         }
 
-        var win = new QuickPreviewWindow(fe, _isDarkTheme);
+        var win = new QuickPreviewWindow(
+            fe,
+            _isDarkTheme,
+            onProgress => PluginManagerService.InstallOrUpdatePluginAsync("quicklook", isUpdate: false, onProgress));
         win.Closed += (_, _) =>
         {
             if (ReferenceEquals(_activePreviewWindow, win)) _activePreviewWindow = null;
@@ -3655,11 +3724,13 @@ public partial class MainWindow : Window
             TakeoverCheck.IsChecked = _config.TakeoverNativeDesktop;
             TrayAnimationCheck.IsChecked = _config.TrayAnimationEnabled;
             QuickSearchHotkeyCheck.IsChecked = _config.EnableQuickSearchHotkey;
+            PreferBuiltInPreviewCheck.IsChecked = _config.PreferBuiltInPreview;
             AutoCheckUpdatesCheck.IsChecked = _config.AutoCheckUpdates;
             AutoStartCheck.IsChecked = AppConfigService.IsAutoStartEnabled();
 
             SettingsDiagText.Text = BuildDiagnosticsText();
             ElevatedRelaunchBtn.Visibility = _isElevated ? Visibility.Visible : Visibility.Collapsed;
+            RefreshPluginsCenterUi();
         }
         finally
         {
@@ -4402,6 +4473,12 @@ public partial class MainWindow : Window
             }
         }
 
+        bool preferBuiltIn = PreferBuiltInPreviewCheck.IsChecked == true;
+        if (preferBuiltIn != _config.PreferBuiltInPreview)
+        {
+            _config.PreferBuiltInPreview = preferBuiltIn;
+        }
+
         bool autoCheckUpdates = AutoCheckUpdatesCheck.IsChecked == true;
         if (autoCheckUpdates != _config.AutoCheckUpdates)
         {
@@ -4430,6 +4507,171 @@ public partial class MainWindow : Window
     }
 
     private void ResetLeftOrder_Click(object sender, RoutedEventArgs e) => ResetLeftShortcutOrder();
+
+    private void RefreshPluginsBtn_Click(object sender, RoutedEventArgs e) => RefreshPluginsCenterUi();
+
+    private void RefreshPluginsCenterUi()
+    {
+        if (PluginsListPanel == null) return;
+        PluginsListPanel.Children.Clear();
+        PluginsFootNote.Text = "正在检测插件状态...";
+
+        _ = Task.Run(() =>
+        {
+            var snapshots = PluginManagerService.RegisteredPlugins
+                .Select(p => (Desc: p, Probe: p.Probe()))
+                .ToList();
+            bool hasListary = PluginManagerService.IsListaryPresent();
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                PluginsListPanel.Children.Clear();
+                foreach (var (desc, probe) in snapshots)
+                {
+                    PluginsListPanel.Children.Add(BuildPluginRowCard(desc, probe));
+                }
+                PluginsFootNote.Text = hasListary
+                    ? "检测到本机已安装 Listary，抽屉搜索将继续和平共存，不会重复打扰推荐。"
+                    : "全部插件均通过微软官方 winget 源按需安装，独立升级/卸载，熊猫本体始终纯净。";
+            });
+        });
+    }
+
+    private Border BuildPluginRowCard(PluginDescriptor desc, PluginProbeResult probe)
+    {
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(9, 7, 9, 7),
+            Margin = new Thickness(0, 0, 0, 6),
+            BorderThickness = new Thickness(1)
+        };
+        card.SetResourceReference(Border.BackgroundProperty, "InputBgBrush");
+        card.SetResourceReference(Border.BorderBrushProperty, probe.IsRunning ? "AccentGoldBrush" : "RowBorderBrush");
+
+        var root = new StackPanel();
+        var topRow = new Grid();
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var titleStack = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var nameTb = new TextBlock
+        {
+            Text = desc.Name,
+            FontSize = 12,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        nameTb.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        titleStack.Children.Add(nameTb);
+
+        var catBadge = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(5, 1, 5, 1),
+            Margin = new Thickness(6, 0, 0, 0),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2A, 0x22, 0xD3, 0xEE))
+        };
+        catBadge.Child = new TextBlock
+        {
+            Text = $"{desc.Category} · {desc.ApproxSize}",
+            FontSize = 9.5,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x67, 0xE8, 0xF9))
+        };
+        titleStack.Children.Add(catBadge);
+        Grid.SetColumn(titleStack, 0);
+        topRow.Children.Add(titleStack);
+
+        var statusTb = new TextBlock
+        {
+            Text = probe.StatusText,
+            FontSize = 10,
+            FontWeight = probe.IsRunning ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = probe.IsRunning
+                ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xF5, 0xC4, 0x51))
+                : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x94, 0xA3, 0xB8)),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(statusTb, 1);
+        topRow.Children.Add(statusTb);
+        root.Children.Add(topRow);
+
+        var descTb = new TextBlock
+        {
+            Text = $"{desc.Tagline}（{desc.License}）",
+            FontSize = 10.2,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 3, 0, 6)
+        };
+        descTb.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        root.Children.Add(descTb);
+
+        var actions = new WrapPanel();
+        var btnStyle = (Style)FindResource("HeaderBtnStyle");
+
+        if (!probe.IsInstalled)
+        {
+            var installBtn = new System.Windows.Controls.Button { Content = "一键安装", Style = btnStyle, Margin = new Thickness(0, 0, 5, 2) };
+            installBtn.Click += async (_, _) =>
+            {
+                installBtn.IsEnabled = false;
+                statusTb.Text = "正在安装...";
+                var (ok, msg) = await PluginManagerService.InstallOrUpdatePluginAsync(desc.Id, isUpdate: false, p => Dispatcher.BeginInvoke(() => statusTb.Text = p));
+                statusTb.Text = msg;
+                SetStatus(msg);
+                RefreshPluginsCenterUi();
+            };
+            actions.Children.Add(installBtn);
+        }
+        else
+        {
+            if (!probe.IsRunning && !string.IsNullOrWhiteSpace(probe.ExecutablePath) && desc.TryLaunchBackground != null)
+            {
+                var startBtn = new System.Windows.Controls.Button { Content = "后台启动", Style = btnStyle, Margin = new Thickness(0, 0, 5, 2) };
+                startBtn.Click += (_, _) =>
+                {
+                    bool ok = desc.TryLaunchBackground(probe.ExecutablePath);
+                    SetStatus(ok ? $"已后台启动 {desc.Name}" : $"启动 {desc.Name} 失败");
+                    RefreshPluginsCenterUi();
+                };
+                actions.Children.Add(startBtn);
+            }
+
+            var updBtn = new System.Windows.Controls.Button { Content = "检查更新", Style = btnStyle, Margin = new Thickness(0, 0, 5, 2) };
+            updBtn.Click += async (_, _) =>
+            {
+                updBtn.IsEnabled = false;
+                statusTb.Text = "正在检查更新...";
+                var (ok, msg) = await PluginManagerService.InstallOrUpdatePluginAsync(desc.Id, isUpdate: true, p => Dispatcher.BeginInvoke(() => statusTb.Text = p));
+                SetStatus(msg);
+                RefreshPluginsCenterUi();
+            };
+            actions.Children.Add(updBtn);
+
+            var uninstBtn = new System.Windows.Controls.Button { Content = "卸载", Style = btnStyle, Margin = new Thickness(0, 0, 5, 2) };
+            uninstBtn.Click += async (_, _) =>
+            {
+                var ans = System.Windows.MessageBox.Show($"确定要卸载插件「{desc.Name}」吗？\n卸载后熊猫烧香会自动平滑退回内置功能。", "卸载插件", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (ans != MessageBoxResult.Yes) return;
+                uninstBtn.IsEnabled = false;
+                var (_, msg) = await PluginManagerService.UninstallPluginAsync(desc.Id, p => Dispatcher.BeginInvoke(() => statusTb.Text = p));
+                SetStatus(msg);
+                RefreshPluginsCenterUi();
+            };
+            actions.Children.Add(uninstBtn);
+        }
+
+        var webBtn = new System.Windows.Controls.Button { Content = "官网", Style = btnStyle, Margin = new Thickness(0, 0, 0, 2) };
+        webBtn.Click += (_, _) =>
+        {
+            try { Process.Start(new ProcessStartInfo(desc.OfficialUrl) { UseShellExecute = true }); } catch { }
+        };
+        actions.Children.Add(webBtn);
+
+        root.Children.Add(actions);
+        card.Child = root;
+        return card;
+    }
 
     private void ShowOnboarding_Click(object sender, RoutedEventArgs e)
     {

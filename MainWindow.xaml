@@ -702,6 +702,9 @@
                             <CheckBox x:Name="QuickSearchHotkeyCheck" Content="启用全局搜索快捷键（Alt + Space，若用 Listary/PowerToys 可关闭）"
                                       Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
                                       Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="PreferBuiltInPreviewCheck" Content="空格预览优先使用熊猫内置预览器（不勾选则优先联动 QuickLook）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
                             <CheckBox x:Name="AutoCheckUpdatesCheck" Content="每日静默检测 GitHub 新版本（仅气泡提醒，不自动安装）"
                                       Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
                                       Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
@@ -725,6 +728,23 @@
                                 <Button Content="打开配置目录" Style="{StaticResource HeaderBtnStyle}" Click="OpenConfigFolder_Click" Margin="0,0,6,6"/>
                                 <Button Content="查看新手引导" Style="{StaticResource HeaderBtnStyle}" Click="ShowOnboarding_Click" Margin="0,0,0,6"/>
                             </WrapPanel>
+
+                            <!-- Extensible Efficiency Plugins Center (v3.9.0) -->
+                            <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="#48F5C451" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,2,0,10">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,7">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="效率插件中心" FontSize="12.2" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                            <TextBlock Text=" · 按需安装 / 独立更新" FontSize="10.2" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="4,1,0,0"/>
+                                        </StackPanel>
+                                        <Button Content="刷新状态" HorizontalAlignment="Right" Style="{StaticResource HeaderBtnStyle}"
+                                                Padding="7,2.5" FontSize="10.2" Click="RefreshPluginsBtn_Click"/>
+                                    </Grid>
+                                    <StackPanel x:Name="PluginsListPanel"/>
+                                    <TextBlock x:Name="PluginsFootNote" FontSize="10.2" Foreground="{DynamicResource TextMutedBrush}"
+                                               TextWrapping="Wrap" Margin="1,5,1,0"/>
+                                </StackPanel>
+                            </Border>
 
                             <!-- Collapsible Advanced & Legacy Options -->
                             <Expander Header="高级与旧版兼容选项" IsExpanded="False"

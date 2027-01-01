@@ -289,6 +289,7 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <!-- Search Box -->
@@ -303,8 +304,8 @@
                             <TextBox x:Name="SearchBox" Grid.Column="1" BorderThickness="0" Background="Transparent"
                                      FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
                                      VerticalAlignment="Center" TextChanged="SearchBox_TextChanged"/>
-                            <TextBlock x:Name="SearchPlaceholder" Grid.Column="1" Text="搜索当前抽屉（Ctrl+F · 空格预览）"
-                                       FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                            <TextBlock x:Name="SearchPlaceholder" Grid.Column="1" Text="搜索本抽屉、全部抽屉与电脑全盘（空格预览）"
+                                       FontSize="10.8" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
                             <Button x:Name="ClearSearchBtn" Grid.Column="2" Content="✕" Visibility="Collapsed"
                                     Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10.5" Cursor="Hand"
                                     Click="ClearSearch_Click" Padding="3,0"/>
@@ -345,8 +346,28 @@
                              PreviewMouseMove="FileList_PreviewMouseMove"
                              ContextMenuOpening="FileList_ContextMenuOpening"/>
 
+                    <!-- Subtle Plugin Hint Bar (only shown while searching on Windows Index when neither Everything nor Listary is installed) -->
+                    <Border x:Name="PluginPromoBar" Grid.Row="3" Visibility="Collapsed"
+                            Background="{DynamicResource SubtleBgBrush}" BorderBrush="#44F5C451" BorderThickness="1"
+                            CornerRadius="7" Padding="7,4" Margin="0,4,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="PluginPromoText" Grid.Column="0" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            <Button x:Name="PluginPromoActionBtn" Grid.Column="1" Content="安装"
+                                    Style="{StaticResource BoxBtnStyle}" Background="#33F5C451" Foreground="{DynamicResource AccentGoldBrush}"
+                                    Padding="7,2" FontSize="10" Margin="6,0,2,0" Click="PluginPromoActionBtn_Click"/>
+                            <Button x:Name="PluginPromoDismissBtn" Grid.Column="2" Content="不再提示"
+                                    Style="{StaticResource BoxBtnStyle}" Padding="5,2" FontSize="9.8" Click="PluginPromoDismissBtn_Click"/>
+                        </Grid>
+                    </Border>
+
                     <!-- Footer Hint -->
-                    <Border Grid.Row="3" BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="0,1,0,0" Margin="0,5,0,0" Padding="3,7,3,1">
+                    <Border Grid.Row="4" BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="0,1,0,0" Margin="0,5,0,0" Padding="3,7,3,1">
                         <TextBlock x:Name="FooterHint" Text="多选拖拽直发企微 / 微信 · 空格预览 · 双击标题栏折叠"
                                    FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
                     </Border>

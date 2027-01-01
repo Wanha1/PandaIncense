@@ -65,6 +65,14 @@ public partial class DeskBoxWindow : Window
     private FileSystemWatcher? _folderWatcher;
 
     private List<FileEntry> _itemsCache = new();
+    private CancellationTokenSource? _diskSearchCts;
+    private int _diskSearchSeq;
+    private List<FileEntry> _lastLocalSearchHits = new();
+    private List<FileEntry> _lastOtherDrawerHits = new();
+    private List<FileEntry> _lastDiskSearchHits = new();
+    private string _lastDiskEngine = "None";
+    private bool _promoIsLaunchMode;
+    private string? _promoEverythingExe;
     private bool _isEdgeHidden;
     private bool _blurCurrentlyEnabled = true;
     private bool _isPeeking;
@@ -1808,46 +1816,279 @@ public partial class DeskBoxWindow : Window
         }
     }
 
+    private void CancelDiskSearch()
+    {
+        try
+        {
+            _diskSearchCts?.Cancel();
+            _diskSearchCts?.Dispose();
+        }
+        catch { }
+        _diskSearchCts = null;
+    }
+
+    private static bool MatchesTokens(FileEntry fe, string[] tokens)
+    {
+        foreach (var tok in tokens)
+        {
+            if (!fe.Name.Contains(tok, StringComparison.OrdinalIgnoreCase) &&
+                !fe.SourceTag.Contains(tok, StringComparison.OrdinalIgnoreCase) &&
+                !fe.DirectoryPath.Contains(tok, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void ApplyFilter()
     {
-        IEnumerable<FileEntry> source = _itemsCache;
-        var cutoff30 = DateTime.Now.AddDays(-30);
-
-        var cutoff7 = DateTime.Now.AddDays(-7);
-        source = (BoxConfig.Kind, BoxConfig.SubFilter) switch
-        {
-            ("Recent", "DESKTOP") => source.Where(x => x.SourceTag == "桌面"),
-            ("Recent", "WXWORK") => source.Where(x => x.SourceTag == "企微"),
-            ("Recent", "DOWNLOADS") => source.Where(x => x.SourceTag == "下载"),
-            ("Recent", "MODIFIED") => source.Where(x => x.IsEdited),
-            ("Desktop", "PINNED") => source.Where(x => x.IsPinned),
-            ("Desktop", "RECENT30") => source.Where(x => (x.ModifiedTime > x.CreatedTime ? x.ModifiedTime : x.CreatedTime) >= cutoff30),
-            ("Desktop", "FILES") => source.Where(x => !x.IsDirectory),
-            ("Desktop", "DIRS") => source.Where(x => x.IsDirectory),
-            ("Downloads", "WXWORK") => source.Where(x => x.SourceTag == "企微"),
-            ("Downloads", "DOWNLOADS") => source.Where(x => x.SourceTag == "下载"),
-            ("Downloads", "RECENT7") => source.Where(x => (x.ModifiedTime > x.CreatedTime ? x.ModifiedTime : x.CreatedTime) >= cutoff7),
-            ("Downloads", "FILES") => source.Where(x => !x.IsDirectory),
-            ("Folder", "FILES") => source.Where(x => !x.IsDirectory),
-            ("Folder", "DIRS") => source.Where(x => x.IsDirectory),
-            _ => source
-        };
-
         string q = SearchBox?.Text?.Trim() ?? "";
-        if (!string.IsNullOrEmpty(q))
+        var tokens = q.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        if (tokens.Length == 0)
         {
-            source = source.Where(x =>
-                x.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                x.SourceTag.Contains(q, StringComparison.OrdinalIgnoreCase));
+            CancelDiskSearch();
+            _lastLocalSearchHits = new();
+            _lastOtherDrawerHits = new();
+            _lastDiskSearchHits = new();
+            _lastDiskEngine = "None";
+            PluginPromoBar.Visibility = Visibility.Collapsed;
+
+            IEnumerable<FileEntry> source = _itemsCache;
+            var cutoff30 = DateTime.Now.AddDays(-30);
+            var cutoff7 = DateTime.Now.AddDays(-7);
+            source = (BoxConfig.Kind, BoxConfig.SubFilter) switch
+            {
+                ("Recent", "DESKTOP") => source.Where(x => x.SourceTag == "桌面"),
+                ("Recent", "WXWORK") => source.Where(x => x.SourceTag == "企微"),
+                ("Recent", "DOWNLOADS") => source.Where(x => x.SourceTag == "下载"),
+                ("Recent", "MODIFIED") => source.Where(x => x.IsEdited),
+                ("Desktop", "PINNED") => source.Where(x => x.IsPinned),
+                ("Desktop", "RECENT30") => source.Where(x => (x.ModifiedTime > x.CreatedTime ? x.ModifiedTime : x.CreatedTime) >= cutoff30),
+                ("Desktop", "FILES") => source.Where(x => !x.IsDirectory),
+                ("Desktop", "DIRS") => source.Where(x => x.IsDirectory),
+                ("Downloads", "WXWORK") => source.Where(x => x.SourceTag == "企微"),
+                ("Downloads", "DOWNLOADS") => source.Where(x => x.SourceTag == "下载"),
+                ("Downloads", "RECENT7") => source.Where(x => (x.ModifiedTime > x.CreatedTime ? x.ModifiedTime : x.CreatedTime) >= cutoff7),
+                ("Downloads", "FILES") => source.Where(x => !x.IsDirectory),
+                ("Folder", "FILES") => source.Where(x => !x.IsDirectory),
+                ("Folder", "DIRS") => source.Where(x => x.IsDirectory),
+                _ => source
+            };
+
+            var list = source.ToList();
+            FileListBox.ItemsSource = list;
+            FooterHint.Text = list.Count == _itemsCache.Count
+                ? (_host.HasWxWork
+                    ? $"{list.Count} 项 · 空格预览 · 拖出直发企微"
+                    : $"{list.Count} 项 · 空格预览 · 拖出直发微信 / 应用")
+                : $"筛选 {list.Count} / {_itemsCache.Count} 项";
+            return;
         }
 
-        var list = source.ToList();
-        FileListBox.ItemsSource = list;
-        FooterHint.Text = list.Count == _itemsCache.Count
-            ? (_host.HasWxWork
-                ? $"{list.Count} 项 · 空格预览 · 拖出直发企微"
-                : $"{list.Count} 项 · 空格预览 · 拖出直发微信 / 应用")
-            : $"找到 {list.Count} / {_itemsCache.Count} 项";
+        // Tier 1: current drawer matches pinned at top (0ms)
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var tier1 = new List<FileEntry>();
+        foreach (var fe in _itemsCache)
+        {
+            if (MatchesTokens(fe, tokens) && seen.Add(fe.FullPath))
+            {
+                tier1.Add(fe);
+            }
+        }
+
+        // Tier 2: other drawers matches immediately below (0ms)
+        var tier2 = _host.SearchOtherDrawersPublic(tokens, BoxConfig.Id, seen, maxResults: 25);
+        foreach (var fe in tier2) seen.Add(fe.FullPath);
+
+        _lastLocalSearchHits = tier1;
+        _lastOtherDrawerHits = tier2;
+        _lastDiskSearchHits = new();
+        _lastDiskEngine = "None";
+        PluginPromoBar.Visibility = Visibility.Collapsed;
+
+        RenderThreeTierResults(searchingDisk: SystemSearchService.MeetsFullDiskThreshold(q), preservePath: null);
+
+        // Tier 3: async full-disk handoff (Everything IPC preferred -> Windows Search Index fallback)
+        if (SystemSearchService.MeetsFullDiskThreshold(q))
+        {
+            ScheduleDrawerFullDiskSearch(q, seen);
+        }
+        else
+        {
+            CancelDiskSearch();
+        }
+    }
+
+    private void ScheduleDrawerFullDiskSearch(string query, HashSet<string> localSeenSnapshot)
+    {
+        CancelDiskSearch();
+        int seq = Interlocked.Increment(ref _diskSearchSeq);
+        var cts = new CancellationTokenSource();
+        _diskSearchCts = cts;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(160, cts.Token).ConfigureAwait(false);
+                if (cts.IsCancellationRequested) return;
+
+                var resp = await SystemSearchService.SearchFullDiskAsync(query, maxResults: 30, cts.Token).ConfigureAwait(false);
+                if (cts.IsCancellationRequested) return;
+
+                var diskEntries = new List<FileEntry>(resp.Hits.Count);
+                foreach (var h in resp.Hits)
+                {
+                    if (localSeenSnapshot.Contains(h.FullPath)) continue;
+                    bool isEv = string.Equals(h.EngineTag, "Everything", StringComparison.Ordinal);
+                    diskEntries.Add(new FileEntry
+                    {
+                        FullPath = h.FullPath,
+                        Name = h.Name,
+                        DirectoryPath = h.DirectoryPath,
+                        Extension = h.IsDirectory ? "" : (Path.GetExtension(h.FullPath) ?? "").ToLowerInvariant(),
+                        IsDirectory = h.IsDirectory,
+                        ModifiedTime = h.ModifiedTime,
+                        CreatedTime = h.ModifiedTime,
+                        SourceTag = isEv ? "全盘" : "索引",
+                        Icon = IconHelper.GetIcon(h.FullPath, h.IsDirectory, 24)
+                    });
+                }
+
+                // Probe Everything status quietly off the UI thread if WindowsIndex was used
+                PluginProbeResult? evProbe = null;
+                if (resp.EngineUsed == "WindowsIndex" && _host.ShouldShowEverythingHint)
+                {
+                    evProbe = PluginManagerService.ProbeEverything();
+                }
+
+                var disp = Dispatcher;
+                if (disp == null || disp.HasShutdownStarted) return;
+                _ = disp.BeginInvoke(() =>
+                {
+                    if (seq != _diskSearchSeq || cts.IsCancellationRequested) return;
+                    if (string.IsNullOrWhiteSpace(SearchBox?.Text)) return;
+
+                    _lastDiskSearchHits = diskEntries;
+                    _lastDiskEngine = resp.EngineUsed;
+                    string? keepPath = (FileListBox.SelectedItem as FileEntry)?.FullPath;
+                    RenderThreeTierResults(searchingDisk: false, preservePath: keepPath);
+                    UpdatePluginPromoBar(resp.EngineUsed, evProbe);
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch
+            {
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (seq == _diskSearchSeq && !string.IsNullOrWhiteSpace(SearchBox?.Text))
+                        RenderThreeTierResults(searchingDisk: false, preservePath: (FileListBox.SelectedItem as FileEntry)?.FullPath);
+                });
+            }
+        });
+    }
+
+    private void RenderThreeTierResults(bool searchingDisk, string? preservePath)
+    {
+        var combined = new List<FileEntry>(_lastLocalSearchHits.Count + _lastOtherDrawerHits.Count + _lastDiskSearchHits.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Append(List<FileEntry> src)
+        {
+            foreach (var fe in src)
+            {
+                if (seen.Add(fe.FullPath)) combined.Add(fe);
+            }
+        }
+        Append(_lastLocalSearchHits);
+        Append(_lastOtherDrawerHits);
+        Append(_lastDiskSearchHits);
+
+        FileListBox.ItemsSource = combined;
+
+        if (!string.IsNullOrWhiteSpace(preservePath))
+        {
+            var prev = combined.FirstOrDefault(x => string.Equals(x.FullPath, preservePath, StringComparison.OrdinalIgnoreCase));
+            if (prev != null) FileListBox.SelectedItem = prev;
+        }
+
+        string engineLabel = _lastDiskEngine switch
+        {
+            "Everything" => "Everything",
+            "WindowsIndex" => "系统索引",
+            _ => ""
+        };
+        if (searchingDisk)
+        {
+            FooterHint.Text = $"已找到 {combined.Count} 项，正在接力搜索电脑全盘...";
+        }
+        else if (_lastDiskSearchHits.Count > 0)
+        {
+            FooterHint.Text = $"找到 {combined.Count} 项（本抽屉 {_lastLocalSearchHits.Count} · 其他 {_lastOtherDrawerHits.Count} · 全盘 {_lastDiskSearchHits.Count} [{engineLabel}]）";
+        }
+        else
+        {
+            FooterHint.Text = $"找到 {combined.Count} 项（本抽屉 {_lastLocalSearchHits.Count} · 其他 {_lastOtherDrawerHits.Count}） · 空格预览 · 拖发微信/企微";
+        }
+    }
+
+    private void UpdatePluginPromoBar(string engineUsed, PluginProbeResult? evProbe)
+    {
+        if (engineUsed != "WindowsIndex" || evProbe == null || !_host.ShouldShowEverythingHint || evProbe.IsRunning)
+        {
+            PluginPromoBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (evProbe.IsInstalled && !string.IsNullOrWhiteSpace(evProbe.ExecutablePath))
+        {
+            _promoIsLaunchMode = true;
+            _promoEverythingExe = evProbe.ExecutablePath;
+            PluginPromoText.Text = "检测到已安装 Everything（未启动），开启可毫秒搜全盘";
+            PluginPromoActionBtn.Content = "后台启动";
+            PluginPromoDismissBtn.Visibility = Visibility.Collapsed;
+            PluginPromoBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _promoIsLaunchMode = false;
+            _promoEverythingExe = null;
+            PluginPromoText.Text = "免费神器 Everything 可升级毫秒级全盘秒搜 (~1.8 MB)";
+            PluginPromoActionBtn.Content = "一键安装";
+            PluginPromoDismissBtn.Visibility = Visibility.Visible;
+            PluginPromoBar.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async void PluginPromoActionBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_promoIsLaunchMode && !string.IsNullOrWhiteSpace(_promoEverythingExe))
+        {
+            bool launched = PluginManagerService.LaunchEverythingBackground(_promoEverythingExe);
+            PluginPromoBar.Visibility = Visibility.Collapsed;
+            FooterHint.Text = launched ? "已后台启动 Everything，稍等 1 秒再搜即享毫秒全盘" : "启动 Everything 失败，请在设置中检查";
+            return;
+        }
+
+        PluginPromoActionBtn.IsEnabled = false;
+        PluginPromoText.Text = "正在通过官方源安装 Everything 插件...";
+        var (ok, msg) = await _host.InstallEverythingPluginPublic(progress =>
+            Dispatcher.BeginInvoke(() => PluginPromoText.Text = progress));
+        PluginPromoActionBtn.IsEnabled = true;
+        PluginPromoText.Text = msg;
+        if (ok)
+        {
+            PluginPromoBar.Visibility = Visibility.Collapsed;
+            FooterHint.Text = msg;
+        }
+    }
+
+    private void PluginPromoDismissBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _host.DismissEverythingHintPublic();
+        PluginPromoBar.Visibility = Visibility.Collapsed;
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -1878,7 +2119,7 @@ public partial class DeskBoxWindow : Window
         var mPreview = new MenuItem { Header = "快速预览 (Space)" };
         mPreview.Click += (_, _) => { if (FileListBox.SelectedItem is FileEntry fe) _host.QuickPreviewEntryPublic(fe); };
 
-        var mReveal = new MenuItem { Header = "在资源管理器中定位" };
+        var mReveal = new MenuItem { Header = "打开文件位置 (Alt+Enter)" };
         mReveal.Click += (_, _) => { if (FileListBox.SelectedItem is FileEntry fe) _host.RevealInExplorerPublic(fe); };
 
         var mPin = new MenuItem { Header = "星标置顶 / 取消置顶" };
@@ -2138,9 +2379,16 @@ public partial class DeskBoxWindow : Window
             e.Handled = true;
             return;
         }
-        if (e.Key == Key.Enter && !SearchBox.IsFocused && FileListBox.SelectedItem is FileEntry ofe)
+        if ((e.Key == Key.Enter || e.SystemKey == Key.Enter) && !SearchBox.IsFocused && FileListBox.SelectedItem is FileEntry ofe)
         {
-            _host.OpenEntryPublic(ofe);
+            if (Keyboard.Modifiers == ModifierKeys.Alt)
+            {
+                _host.RevealInExplorerPublic(ofe);
+            }
+            else
+            {
+                _host.OpenEntryPublic(ofe);
+            }
             e.Handled = true;
             return;
         }
@@ -2368,6 +2616,7 @@ public partial class DeskBoxWindow : Window
 
     public void CleanDispose()
     {
+        CancelDiskSearch();
         StopBoundsAnimation();
         _leaveTimer.Stop();
         _folderDebounceTimer.Stop();

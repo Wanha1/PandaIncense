@@ -3,7 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="快速预览 · 熊猫烧香"
         Icon="Assets/PandaSanqing.ico"
-        Width="760" Height="560"
+        Width="820" Height="590"
+        MinWidth="480" MinHeight="360"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="False"
@@ -65,6 +66,45 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <Style x:Key="PreviewResizeThumbStyle" TargetType="Thumb">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Border Background="Transparent"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SheetChipStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource SubtleBgBrush}"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Padding" Value="10,3.5"/>
+            <Setter Property="Margin" Value="0,0,5,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource SubtleHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Border Background="{DynamicResource GlassTintBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="10">
@@ -81,49 +121,141 @@
                 </Border.Background>
             </Border>
 
-            <Grid Margin="14,12,14,12">
+            <Grid Margin="14,12,14,11">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- Top Bar -->
-                <Grid Grid.Row="0" Margin="0,0,0,10" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                <!-- Top Bar (draggable & double-click to maximize/restore) -->
+                <Grid Grid.Row="0" Margin="0,0,0,10" Background="Transparent" Cursor="SizeAll"
+                      ToolTip="按住拖动 · 双击放大/还原 · 边缘可自由缩放"
+                      MouseLeftButtonDown="Header_MouseLeftButtonDown">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                         <Image x:Name="FileIconImg" Width="22" Height="22" Margin="0,0,8,0"/>
-                        <TextBlock x:Name="TitleText" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="500" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TitleText" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="WpFavBtn" Visibility="Collapsed" Content="☆ 收藏" Click="WpFavBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.5"/>
                         <Button x:Name="WpApplyBtn" Visibility="Collapsed" Content="设为桌面壁纸 (Enter)" Click="WpApplyBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewPrimaryBtn}"/>
+                        <Button x:Name="RevealBtn" Content="打开文件位置" Click="RevealBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.2"/>
                         <Button x:Name="FileOpenBtn" Content="默认程序打开 (Enter)" Click="OpenBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewPrimaryBtn}"/>
                         <Button Content="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Click="CloseBtn_Click" Style="{StaticResource PreviewCloseBtn}"/>
                     </StackPanel>
                 </Grid>
 
-                <!-- Preview Content -->
-                <Border Grid.Row="1" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="10">
+                <!-- Multi-modal Preview Content Area -->
+                <Border Grid.Row="1" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="8">
                     <Grid>
+                        <!-- 1. Image -->
                         <Image x:Name="ImagePreview" Visibility="Collapsed" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+
+                        <!-- 2. Text / Code / Word / PPT / ZIP / Directory -->
                         <TextBox x:Name="TextPreview" Visibility="Collapsed" IsReadOnly="True"
-                                 FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
+                                 FontFamily="Consolas, Microsoft YaHei UI" FontSize="12.2"
                                  Foreground="{DynamicResource TextPrimaryBrush}" Background="Transparent" BorderThickness="0"
-                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="Wrap" Padding="4"/>
+
+                        <!-- 3. Excel (.xlsx / .xlsm) multi-sheet DataGrid -->
+                        <Grid x:Name="ExcelPreviewPanel" Visibility="Collapsed">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,7">
+                                <StackPanel x:Name="ExcelSheetTabsPanel" Orientation="Horizontal"/>
+                            </ScrollViewer>
+                            <DataGrid x:Name="ExcelDataGrid" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="True"
+                                      HeadersVisibility="All" CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False"
+                                      GridLinesVisibility="All" AlternatingRowBackground="#14808080"
+                                      HorizontalGridLinesBrush="{DynamicResource RowBorderBrush}"
+                                      VerticalGridLinesBrush="{DynamicResource RowBorderBrush}"
+                                      Background="Transparent" RowBackground="Transparent" BorderThickness="0"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11.5"
+                                      SelectionUnit="CellOrRowHeader"
+                                      EnableRowVirtualization="True" EnableColumnVirtualization="True"/>
+                        </Grid>
+
+                        <!-- 4. Audio / Video MediaElement -->
+                        <Grid x:Name="MediaPreviewPanel" Visibility="Collapsed">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Border Grid.Row="0" CornerRadius="8" Background="#EE090D16" ClipToBounds="True">
+                                <Grid>
+                                    <MediaElement x:Name="MediaPlayer" LoadedBehavior="Manual" UnloadedBehavior="Manual"
+                                                  Stretch="Uniform" MediaOpened="MediaPlayer_MediaOpened" MediaEnded="MediaPlayer_MediaEnded"
+                                                  MediaFailed="MediaPlayer_MediaFailed"/>
+                                    <TextBlock x:Name="AudioOnlyLabel" Visibility="Collapsed" Text="♪ 正在播放音频"
+                                               FontSize="16" FontWeight="SemiBold" Foreground="#F5C451"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                            <Grid Grid.Row="1" Margin="4,8,4,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="MediaPlayPauseBtn" Content="暂停" Style="{StaticResource PreviewCloseBtn}" Width="52" Click="MediaPlayPause_Click"/>
+                                <Slider x:Name="MediaSeekSlider" Grid.Column="1" VerticalAlignment="Center" Margin="10,0"
+                                        Minimum="0" Maximum="100" ValueChanged="MediaSeekSlider_ValueChanged"
+                                        PreviewMouseLeftButtonDown="MediaSeekSlider_MouseDown" PreviewMouseLeftButtonUp="MediaSeekSlider_MouseUp"/>
+                                <TextBlock x:Name="MediaTimeText" Grid.Column="2" Text="00:00 / 00:00" FontSize="11"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <Button x:Name="MediaMuteBtn" Grid.Column="3" Content="静音" Style="{StaticResource PreviewCloseBtn}" Width="46" Click="MediaMute_Click"/>
+                            </Grid>
+                        </Grid>
+
+                        <!-- 5. Windows Native Shell IPreviewHandler Host (PDF etc.) -->
+                        <Grid x:Name="ShellHostContainer" Visibility="Collapsed"/>
+
+                        <!-- 6. Loading indicator -->
+                        <TextBlock x:Name="LoadingText" Visibility="Collapsed" Text="正在极速解析预览..."
+                                   FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+
+                        <!-- 7. Rich Metadata Fallback Card (with optional QuickLook install button) -->
                         <StackPanel x:Name="MetaPreview" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="560">
                             <Image x:Name="MetaBigIcon" Width="64" Height="64" Margin="0,0,0,14"/>
                             <TextBlock x:Name="MetaFileName" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,10"/>
                             <TextBlock x:Name="MetaDetails" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextAlignment="Left" TextWrapping="Wrap" LineHeight="22"/>
+                            <Button x:Name="InstallQuickLookBtn" Visibility="Collapsed" Content="⚡ 一键安装 QuickLook 插件（看完整 PDF/CAD/全格式）"
+                                    Style="{StaticResource PreviewPrimaryBtn}" Margin="0,16,0,0" HorizontalAlignment="Center"
+                                    Click="InstallQuickLookBtn_Click"/>
                         </StackPanel>
                     </Grid>
                 </Border>
 
                 <!-- Footer Hint -->
-                <TextBlock Grid.Row="2" x:Name="FooterPath" Margin="2,8,2,0" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Grid.Row="2" x:Name="FooterPath" Margin="2,8,2,0" FontSize="10.8" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+            </Grid>
+
+            <!-- 8-direction frameless resize grips -->
+            <Grid>
+                <Thumb Height="5" VerticalAlignment="Top" Margin="12,0,12,0" Cursor="SizeNS" Tag="T"
+                       Style="{StaticResource PreviewResizeThumbStyle}" DragDelta="PreviewResizeThumb_DragDelta"/>
+                <Thumb Height="5" VerticalAlignment="Bottom" Margin="12,0,12,0" Cursor="SizeNS" Tag="B"
+                       Style="{StaticResource PreviewResizeThumbStyle}" DragDelta="PreviewResizeThumb_DragDelta"/>
+                <Thumb Width="5" HorizontalAlignment="Left" Margin="0,12,0,12" Cursor="SizeWE" Tag="L"
+                       Style="{StaticResource PreviewResizeThumbStyle}" DragDelta="PreviewResizeThumb_DragDelta"/>
+                <Thumb Width="5" HorizontalAlignment="Right" Margin="0,12,0,12" Cursor="SizeWE" Tag="R"
+                       Style="{StaticResource PreviewResizeThumbStyle}" DragDelta="PreviewResizeThumb_DragDelta"/>
+                <Thumb Width="10" Height="10" HorizontalAlignment="Left" VerticalAlignment="Top" Cursor="SizeNWSE" Tag="TL"
+                       Style="{StaticResource PreviewResizeThumbStyle}" DragDelta="PreviewResizeThumb_DragDelta"/>
+                <Thumb Width="10" Height="10" HorizontalAlignment="Right" VerticalAlignment="Top" Cursor="SizeNESW" Tag="TR"
+                       Style="{StaticResource PreviewResizeThumbStyle}" DragDelta="PreviewResizeThumb_DragDelta"/>
+                <Thumb Width="10" Height="10" HorizontalAlignment="Left" VerticalAlignment="Bottom" Cursor="SizeNESW" Tag="BL"
+                       Style="{StaticResource PreviewResizeThumbStyle}" DragDelta="PreviewResizeThumb_DragDelta"/>
+                <Thumb Width="10" Height="10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="SizeNWSE" Tag="BR"
+                       Style="{StaticResource PreviewResizeThumbStyle}" DragDelta="PreviewResizeThumb_DragDelta"/>
             </Grid>
         </Grid>
     </Border>

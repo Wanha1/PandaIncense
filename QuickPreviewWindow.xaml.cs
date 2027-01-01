@@ -3,8 +3,12 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using DeskWorkbench.Models;
 using DeskWorkbench.Services;
 
@@ -18,31 +22,63 @@ public partial class QuickPreviewWindow : Window
     private const uint CP_ACP = 0;
 
     public string PreviewedFilePath => _filePath;
+
     private static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase)
         { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ico" };
 
     private static readonly HashSet<string> TextExts = new(StringComparer.OrdinalIgnoreCase)
         { ".txt", ".md", ".json", ".xml", ".yaml", ".yml", ".csv", ".log", ".ini", ".cfg",
-          ".html", ".htm", ".css", ".js", ".ts", ".cs", ".py", ".ps1", ".bat", ".cmd", ".sql", ".sh" };
+          ".html", ".htm", ".css", ".js", ".ts", ".cs", ".py", ".ps1", ".bat", ".cmd", ".sql", ".sh", ".bas" };
+
+    private static readonly HashSet<string> ExcelExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".xlsx", ".xlsm" };
+
+    private static readonly HashSet<string> WordExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".docx" };
+
+    private static readonly HashSet<string> PptExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".pptx" };
+
+    private static readonly HashSet<string> ZipExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".zip" };
+
+    private static readonly HashSet<string> VideoExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".mp4", ".mov", ".mkv", ".avi", ".wmv", ".webm", ".m4v" };
+
+    private static readonly HashSet<string> AudioExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".mp3", ".wav", ".m4a", ".flac", ".aac", ".wma", ".ogg" };
 
     private readonly string _filePath;
     private readonly bool _darkTheme;
     private readonly WallpaperEntry? _wallpaperEntry;
     private readonly Action<WallpaperEntry>? _onApplyWallpaper;
     private readonly Action<WallpaperEntry>? _onToggleFavorite;
+    private readonly Func<Action<string>, Task<(bool Ok, string Message)>>? _onInstallQuickLook;
 
-    public QuickPreviewWindow(FileEntry entry, bool darkTheme)
+    private ShellPreviewHost? _shellHost;
+    private DispatcherTimer? _mediaTimer;
+    private bool _isPlaying;
+    private bool _isDraggingSeek;
+    private bool _isZoomed;
+    private Rect _restoreBounds;
+    private bool _isClosed;
+
+    public QuickPreviewWindow(
+        FileEntry entry,
+        bool darkTheme,
+        Func<Action<string>, Task<(bool Ok, string Message)>>? onInstallQuickLook = null)
     {
         InitializeComponent();
         _filePath = entry.FullPath;
         _darkTheme = darkTheme;
+        _onInstallQuickLook = onInstallQuickLook;
 
         TitleText.Text = entry.Name;
-        FileIconImg.Source = entry.Icon;
-        FooterPath.Text = $"{entry.FullPath}   ·   空格 / Esc 关闭";
+        FileIconImg.Source = entry.Icon ?? IconHelper.GetIcon(entry.FullPath, entry.IsDirectory, 24);
+        FooterPath.Text = $"{entry.FullPath}   ·   空格 / Esc 关闭 · Alt+Enter 打开文件位置";
+        WindowStartupLocation = WindowStartupLocation.Manual;
 
         LoadPreview(entry);
-        WindowStartupLocation = WindowStartupLocation.Manual;
     }
 
     public QuickPreviewWindow(
@@ -116,6 +152,13 @@ public partial class QuickPreviewWindow : Window
         Top = wa.Top + Math.Max(10, (wa.Height - Height) / 2.0);
     }
 
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        BackdropHelper.ApplyWin11Acrylic(this, _darkTheme);
+        CenterOnCursorMonitor();
+    }
+
     private void LoadWallpaperPreview(WallpaperEntry wp)
     {
         if (!File.Exists(wp.FullPath))
@@ -156,31 +199,35 @@ public partial class QuickPreviewWindow : Window
             using var img = System.Drawing.Image.FromStream(fs, useEmbeddedColorManagement: false, validateImageData: false);
             return $"{img.Width}×{img.Height}";
         }
-        catch
-        {
-            return string.Empty;
-        }
-    }
-
-    protected override void OnSourceInitialized(EventArgs e)
-    {
-        base.OnSourceInitialized(e);
-        BackdropHelper.ApplyWin11Acrylic(this, _darkTheme);
-        CenterOnCursorMonitor();
+        catch { return string.Empty; }
     }
 
     private void LoadPreview(FileEntry entry)
     {
-        string ext = Path.GetExtension(entry.FullPath);
+        string ext = (Path.GetExtension(entry.FullPath) ?? string.Empty).ToLowerInvariant();
 
-        if (!entry.IsDirectory && ImageExts.Contains(ext) && File.Exists(entry.FullPath))
+        // 1. Folder directory listing
+        if (entry.IsDirectory && Directory.Exists(entry.FullPath))
+        {
+            LoadTextAsync(() => DocumentPreviewParser.ParseDirectory(entry.FullPath, 100), entry, "文件夹清单");
+            return;
+        }
+
+        if (!File.Exists(entry.FullPath))
+        {
+            ShowMetadataFallback(entry, "文件不存在或已被移动。");
+            return;
+        }
+
+        // 2. Images
+        if (ImageExts.Contains(ext))
         {
             try
             {
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 1400;
+                bmp.DecodePixelWidth = 1600;
                 bmp.UriSource = new Uri(entry.FullPath, UriKind.Absolute);
                 bmp.EndInit();
                 bmp.Freeze();
@@ -191,50 +238,318 @@ public partial class QuickPreviewWindow : Window
             catch { }
         }
 
-        if (!entry.IsDirectory && TextExts.Contains(ext) && File.Exists(entry.FullPath))
+        // 3. Excel (.xlsx / .xlsm) multi-sheet real DataGrid
+        if (ExcelExts.Contains(ext))
+        {
+            LoadingText.Visibility = Visibility.Visible;
+            string path = entry.FullPath;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var sheets = DocumentPreviewParser.ParseExcel(path);
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_isClosed) return;
+                        LoadingText.Visibility = Visibility.Collapsed;
+                        if (sheets.Count == 0)
+                        {
+                            ShowMetadataFallback(entry, "工作簿中未检测到可预览的工作表。");
+                            return;
+                        }
+                        ShowExcelSheets(sheets);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_isClosed) return;
+                        LoadingText.Visibility = Visibility.Collapsed;
+                        ShowMetadataFallback(entry, $"表格快速解析失败（{ex.Message}），可按 Enter 用 Excel/WPS 打开。");
+                    });
+                }
+            });
+            return;
+        }
+
+        // 4. Word (.docx)
+        if (WordExts.Contains(ext))
+        {
+            LoadTextAsync(() => DocumentPreviewParser.ParseWord(entry.FullPath), entry, "Word 文档速览");
+            return;
+        }
+
+        // 5. PowerPoint (.pptx)
+        if (PptExts.Contains(ext))
+        {
+            LoadTextAsync(() => DocumentPreviewParser.ParsePowerPoint(entry.FullPath), entry, "PPT 大纲速览");
+            return;
+        }
+
+        // 6. ZIP archive listing
+        if (ZipExts.Contains(ext))
+        {
+            LoadTextAsync(() => DocumentPreviewParser.ParseZipArchive(entry.FullPath), entry, "压缩包目录");
+            return;
+        }
+
+        // 7. Plain text / code
+        if (TextExts.Contains(ext))
+        {
+            LoadTextAsync(() => ReadPlainText(entry.FullPath), entry, "文本预览");
+            return;
+        }
+
+        // 8. Audio / Video
+        if (VideoExts.Contains(ext) || AudioExts.Contains(ext))
+        {
+            StartMediaPreview(entry.FullPath, AudioExts.Contains(ext));
+            return;
+        }
+
+        // 9. PDF / other files with Windows Shell IPreviewHandler (e.g. Adobe / Foxit / WPS)
+        if (ext == ".pdf")
+        {
+            var clsid = ShellPreviewHost.FindPreviewHandlerClsid(ext);
+            if (clsid.HasValue)
+            {
+                try
+                {
+                    _shellHost = new ShellPreviewHost(entry.FullPath, clsid.Value);
+                    ShellHostContainer.Children.Clear();
+                    ShellHostContainer.Children.Add(_shellHost);
+                    ShellHostContainer.Visibility = Visibility.Visible;
+                    return;
+                }
+                catch
+                {
+                    _shellHost = null;
+                    ShellHostContainer.Visibility = Visibility.Collapsed;
+                }
+            }
+
+            ShowMetadataFallback(
+                entry,
+                "当前系统未注册原生 PDF 预览器。\n你可以按 Enter 用默认软件打开，或安装轻量开源插件 QuickLook 查看完整 PDF 排版。",
+                offerQuickLook: true);
+            return;
+        }
+
+        ShowMetadataFallback(entry, null, offerQuickLook: PluginManagerService.ProbeQuickLook().IsInstalled == false);
+    }
+
+    private void LoadTextAsync(Func<string> loader, FileEntry entry, string modeLabel)
+    {
+        LoadingText.Visibility = Visibility.Visible;
+        _ = Task.Run(() =>
         {
             try
             {
-                using var fs = new FileStream(entry.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                int toRead = (int)Math.Min(fs.Length, 128 * 1024);
-                var buf = new byte[toRead];
-                int n = fs.Read(buf, 0, toRead);
-                string content = DecodeTextSmart(buf, n);
-                if (fs.Length > toRead) content += "\n\n... (文件较大，仅快速预览前 128 KB，按 Enter 用默认程序完整打开)";
-                TextPreview.Text = content;
-                TextPreview.Visibility = Visibility.Visible;
-                return;
+                string text = loader();
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (_isClosed) return;
+                    LoadingText.Visibility = Visibility.Collapsed;
+                    TextPreview.Text = text;
+                    TextPreview.Visibility = Visibility.Visible;
+                    FooterPath.Text = $"{modeLabel}  ·  {entry.FullPath}  ·  空格 / Esc 关闭";
+                });
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (_isClosed) return;
+                    LoadingText.Visibility = Visibility.Collapsed;
+                    ShowMetadataFallback(entry, $"快速解析失败（{ex.Message}），按 Enter 用默认程序打开。");
+                });
+            }
+        });
+    }
+
+    private void ShowExcelSheets(List<ExcelSheetPreview> sheets)
+    {
+        ExcelSheetTabsPanel.Children.Clear();
+        ExcelPreviewPanel.Visibility = Visibility.Visible;
+
+        for (int i = 0; i < sheets.Count; i++)
+        {
+            var sheet = sheets[i];
+            var rb = new System.Windows.Controls.RadioButton
+            {
+                Content = sheet.SheetName,
+                GroupName = "PreviewExcelSheet",
+                IsChecked = i == 0,
+                Style = (Style)FindResource("SheetChipStyle")
+            };
+            rb.Checked += (_, _) =>
+            {
+                ExcelDataGrid.ItemsSource = sheet.Table.DefaultView;
+                FooterPath.Text = $"Excel 表格速览 · {sheet.SheetName}（{sheet.Table.Rows.Count} 行）" +
+                                  (sheet.Truncated ? " [已截断前部内容]" : "") +
+                                  $"  ·  {_filePath}";
+            };
+            ExcelSheetTabsPanel.Children.Add(rb);
         }
 
-        // Rich metadata preview for Office / PDF / folders / binaries
+        var first = sheets[0];
+        ExcelDataGrid.ItemsSource = first.Table.DefaultView;
+        FooterPath.Text = $"Excel 表格速览 · {first.SheetName}（{first.Table.Rows.Count} 行）" +
+                          (first.Truncated ? " [已截断前部内容]" : "") +
+                          $"  ·  {_filePath}";
+    }
+
+    private void StartMediaPreview(string path, bool isAudioOnly)
+    {
+        MediaPreviewPanel.Visibility = Visibility.Visible;
+        AudioOnlyLabel.Visibility = isAudioOnly ? Visibility.Visible : Visibility.Collapsed;
+        AudioOnlyLabel.Text = $"♪ {Path.GetFileName(path)}";
+        MediaPlayer.Source = new Uri(path, UriKind.Absolute);
+        MediaPlayer.Play();
+        _isPlaying = true;
+        MediaPlayPauseBtn.Content = "暂停";
+
+        _mediaTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _mediaTimer.Tick += (_, _) =>
+        {
+            if (_isDraggingSeek || !MediaPlayer.NaturalDuration.HasTimeSpan) return;
+            var total = MediaPlayer.NaturalDuration.TimeSpan;
+            var pos = MediaPlayer.Position;
+            if (total.TotalSeconds > 0)
+            {
+                MediaSeekSlider.Maximum = total.TotalSeconds;
+                MediaSeekSlider.Value = Math.Clamp(pos.TotalSeconds, 0, total.TotalSeconds);
+            }
+            MediaTimeText.Text = $"{pos:mm\\:ss} / {total:mm\\:ss}";
+        };
+        _mediaTimer.Start();
+    }
+
+    private void MediaPlayer_MediaOpened(object sender, RoutedEventArgs e)
+    {
+        if (MediaPlayer.NaturalDuration.HasTimeSpan)
+        {
+            var total = MediaPlayer.NaturalDuration.TimeSpan;
+            MediaSeekSlider.Maximum = Math.Max(1, total.TotalSeconds);
+            MediaTimeText.Text = $"00:00 / {total:mm\\:ss}";
+        }
+    }
+
+    private void MediaPlayer_MediaEnded(object sender, RoutedEventArgs e)
+    {
+        _isPlaying = false;
+        MediaPlayPauseBtn.Content = "重播";
+    }
+
+    private void MediaPlayer_MediaFailed(object? sender, ExceptionRoutedEventArgs e)
+    {
+        MediaPreviewPanel.Visibility = Visibility.Collapsed;
+        FooterPath.Text = "系统解码器暂不支持此音视频格式，按 Enter 用默认播放器打开";
+    }
+
+    private void MediaPlayPause_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isPlaying)
+        {
+            MediaPlayer.Pause();
+            _isPlaying = false;
+            MediaPlayPauseBtn.Content = "播放";
+        }
+        else
+        {
+            if (MediaPlayer.NaturalDuration.HasTimeSpan &&
+                MediaPlayer.Position >= MediaPlayer.NaturalDuration.TimeSpan - TimeSpan.FromMilliseconds(200))
+            {
+                MediaPlayer.Position = TimeSpan.Zero;
+            }
+            MediaPlayer.Play();
+            _isPlaying = true;
+            MediaPlayPauseBtn.Content = "暂停";
+        }
+    }
+
+    private void MediaMute_Click(object sender, RoutedEventArgs e)
+    {
+        MediaPlayer.IsMuted = !MediaPlayer.IsMuted;
+        MediaMuteBtn.Content = MediaPlayer.IsMuted ? "取消静音" : "静音";
+    }
+
+    private void MediaSeekSlider_MouseDown(object sender, MouseButtonEventArgs e) => _isDraggingSeek = true;
+
+    private void MediaSeekSlider_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        _isDraggingSeek = false;
+        if (MediaPlayer.NaturalDuration.HasTimeSpan)
+        {
+            MediaPlayer.Position = TimeSpan.FromSeconds(MediaSeekSlider.Value);
+        }
+    }
+
+    private void MediaSeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isDraggingSeek && MediaPlayer.NaturalDuration.HasTimeSpan)
+        {
+            MediaPlayer.Position = TimeSpan.FromSeconds(e.NewValue);
+        }
+    }
+
+    private void ShowMetadataFallback(FileEntry entry, string? extraTip, bool offerQuickLook = false)
+    {
         MetaBigIcon.Source = IconHelper.GetIcon(entry.FullPath, entry.IsDirectory, targetSize: 48) ?? entry.Icon;
         MetaFileName.Text = entry.Name;
 
         var sb = new StringBuilder();
         sb.AppendLine($"来源分区：{entry.SourceTag}");
-        if (!entry.IsDirectory) sb.AppendLine($"文件大小：{FileEntry.FormatFileSize(entry.SizeBytes)}");
+        if (!entry.IsDirectory && entry.SizeBytes > 0) sb.AppendLine($"文件大小：{FileEntry.FormatFileSize(entry.SizeBytes)}");
         if (entry.CreatedTime > DateTime.MinValue) sb.AppendLine($"创建时间：{entry.CreatedTime:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine($"修改时间：{entry.ModifiedTime:yyyy-MM-dd HH:mm:ss}");
+        if (entry.ModifiedTime > DateTime.MinValue) sb.AppendLine($"修改时间：{entry.ModifiedTime:yyyy-MM-dd HH:mm:ss}");
         if (entry.OpenedTime > DateTime.MinValue)
         {
             sb.AppendLine($"最近打开：{entry.OpenedTime:yyyy-MM-dd HH:mm:ss}");
             sb.AppendLine($"编辑状态：{entry.EditStatusDescription}");
         }
-        if (entry.IsDirectory && Directory.Exists(entry.FullPath))
+        if (!string.IsNullOrWhiteSpace(extraTip))
         {
-            try
-            {
-                int fc = Directory.EnumerateFiles(entry.FullPath).Take(500).Count();
-                int dc = Directory.EnumerateDirectories(entry.FullPath).Take(500).Count();
-                sb.AppendLine($"目录内容：{dc} 个子文件夹，{fc} 个文件");
-            }
-            catch { }
+            sb.AppendLine();
+            sb.AppendLine(extraTip);
         }
-        sb.AppendLine("\n提示：按 Enter 立即用系统默认程序打开。");
+        else
+        {
+            sb.AppendLine("\n提示：按 Enter 立即用系统默认程序打开。");
+        }
         MetaDetails.Text = sb.ToString();
+        InstallQuickLookBtn.Visibility = offerQuickLook && _onInstallQuickLook != null ? Visibility.Visible : Visibility.Collapsed;
         MetaPreview.Visibility = Visibility.Visible;
+    }
+
+    private async void InstallQuickLookBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_onInstallQuickLook == null) return;
+        InstallQuickLookBtn.IsEnabled = false;
+        InstallQuickLookBtn.Content = "正在通过官方源安装 QuickLook...";
+        var (ok, msg) = await _onInstallQuickLook(progress =>
+            Dispatcher.BeginInvoke(() => InstallQuickLookBtn.Content = progress));
+        if (ok)
+        {
+            Close();
+        }
+        else
+        {
+            InstallQuickLookBtn.IsEnabled = true;
+            InstallQuickLookBtn.Content = msg;
+        }
+    }
+
+    private static string ReadPlainText(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        int toRead = (int)Math.Min(fs.Length, 128 * 1024);
+        var buf = new byte[toRead];
+        int n = fs.Read(buf, 0, toRead);
+        string content = DecodeTextSmart(buf, n);
+        if (fs.Length > toRead) content += "\n\n... (文件较大，仅快速预览前 128 KB，按 Enter 用默认程序完整打开)";
+        return content;
     }
 
     private static string DecodeTextSmart(byte[] buf, int count)
@@ -254,7 +569,6 @@ public partial class QuickPreviewWindow : Window
         }
         catch (DecoderFallbackException)
         {
-            // Fallback to Windows system ANSI / GBK (CP_ACP / 936 on zh-CN Windows) to prevent Chinese mojibake
             try
             {
                 int charLen = MultiByteToWideChar(CP_ACP, 0, buf, count, null, 0);
@@ -272,9 +586,65 @@ public partial class QuickPreviewWindow : Window
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Pressed)
+        if (e.LeftButton != MouseButtonState.Pressed) return;
+        var dep = e.OriginalSource as DependencyObject;
+        while (dep != null)
         {
-            try { DragMove(); } catch { }
+            if (dep is System.Windows.Controls.Primitives.ButtonBase) return;
+            dep = VisualTreeHelper.GetParent(dep);
+        }
+
+        if (e.ClickCount == 2)
+        {
+            var wa = GetCursorMonitorWorkAreaDips();
+            if (!_isZoomed)
+            {
+                _restoreBounds = new Rect(Left, Top, Width, Height);
+                Left = wa.Left + 24;
+                Top = wa.Top + 24;
+                Width = Math.Max(MinWidth, wa.Width - 48);
+                Height = Math.Max(MinHeight, wa.Height - 48);
+                _isZoomed = true;
+            }
+            else
+            {
+                Left = _restoreBounds.Left;
+                Top = _restoreBounds.Top;
+                Width = _restoreBounds.Width;
+                Height = _restoreBounds.Height;
+                _isZoomed = false;
+            }
+            e.Handled = true;
+            return;
+        }
+
+        try { DragMove(); } catch { }
+    }
+
+    private void PreviewResizeThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (sender is not Thumb thumb || thumb.Tag is not string dir) return;
+        var wa = GetCursorMonitorWorkAreaDips();
+        double minW = MinWidth > 0 ? MinWidth : 480;
+        double minH = MinHeight > 0 ? MinHeight : 360;
+
+        if (dir.Contains('R'))
+            Width = Math.Clamp(Width + e.HorizontalChange, minW, Math.Max(minW, wa.Right - Left));
+        if (dir.Contains('L'))
+        {
+            double right = Left + Width;
+            double nextW = Math.Clamp(Width - e.HorizontalChange, minW, Math.Max(minW, right - wa.Left));
+            Left = right - nextW;
+            Width = nextW;
+        }
+        if (dir.Contains('B'))
+            Height = Math.Clamp(Height + e.VerticalChange, minH, Math.Max(minH, wa.Bottom - Top));
+        if (dir.Contains('T'))
+        {
+            double bottom = Top + Height;
+            double nextH = Math.Clamp(Height - e.VerticalChange, minH, Math.Max(minH, bottom - wa.Top));
+            Top = bottom - nextH;
+            Height = nextH;
         }
     }
 
@@ -290,6 +660,16 @@ public partial class QuickPreviewWindow : Window
         if (_wallpaperEntry == null) return;
         _onApplyWallpaper?.Invoke(_wallpaperEntry);
         Close();
+    }
+
+    private void RevealBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (File.Exists(_filePath) || Directory.Exists(_filePath))
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_filePath}\"") { UseShellExecute = true });
+        }
+        catch { }
     }
 
     private void OpenBtn_Click(object sender, RoutedEventArgs e)
@@ -309,6 +689,26 @@ public partial class QuickPreviewWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _isClosed = true;
+        try { _mediaTimer?.Stop(); } catch { }
+        _mediaTimer = null;
+        try
+        {
+            MediaPlayer.Stop();
+            MediaPlayer.Close();
+            MediaPlayer.Source = null;
+        }
+        catch { }
+        try
+        {
+            if (_shellHost != null)
+            {
+                ShellHostContainer.Children.Remove(_shellHost);
+                _shellHost.Dispose();
+                _shellHost = null;
+            }
+        }
+        catch { }
         ImagePreview.Source = null;
         base.OnClosed(e);
     }
@@ -320,6 +720,11 @@ public partial class QuickPreviewWindow : Window
         if (e.Key is Key.Space or Key.Escape)
         {
             Close();
+            e.Handled = true;
+        }
+        else if ((e.Key == Key.Enter || e.SystemKey == Key.Enter) && Keyboard.Modifiers == ModifierKeys.Alt)
+        {
+            RevealBtn_Click(sender, e);
             e.Handled = true;
         }
         else if (e.Key == Key.Enter)

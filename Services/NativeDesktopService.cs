@@ -568,8 +568,10 @@ public static class NativeDesktopService
         var candidates = new[]
         {
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "QuickLook", "QuickLook.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskWorkbench", "Plugins", "QuickLook", "QuickLook.exe"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "QuickLook.exe"),
-            @"C:\Program Files\QuickLook\QuickLook.exe"
+            @"C:\Program Files\QuickLook\QuickLook.exe",
+            @"C:\Program Files (x86)\QuickLook\QuickLook.exe"
         };
         foreach (var c in candidates)
         {

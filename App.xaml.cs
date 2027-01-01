@@ -174,6 +174,9 @@ public partial class App : System.Windows.Application
         sb.AppendLine($"Downloads+WXWork: Count={downloads.Count} (WXWork={downloads.Count(x => x.SourceTag == "企微")}, Downloads={downloads.Count(x => x.SourceTag == "下载")})");
         sb.AppendLine($"LeftApps: Count={shortcuts.Count} | RowsPerCol={rowsPerCol} | ColsNeeded={colsNeeded} | Width={colsNeeded * 88 + 4} DIP ({(colsNeeded * 88 + 4) * scale:F0} px)");
         sb.AppendLine($"StartMenuApps: Count={startMenuApps.Count}");
+        var evP = PluginManagerService.ProbeEverything();
+        var qlP = PluginManagerService.ProbeQuickLook();
+        sb.AppendLine($"Plugins: Everything={evP.IsInstalled}/{evP.IsRunning} | QuickLook={qlP.IsInstalled}/{qlP.IsRunning} | Listary={PluginManagerService.IsListaryPresent()}");
         sb.AppendLine($"FullDiskSearch(pdf): Engine={diskSearchTest.EngineUsed} | Hits={diskSearchTest.Hits.Count} | HasMore={diskSearchTest.HasMore}");
         foreach (var h in diskSearchTest.Hits.Take(3))
         {
