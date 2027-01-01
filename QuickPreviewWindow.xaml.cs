@@ -61,13 +61,16 @@ public partial class QuickPreviewWindow : Window
     private static readonly HashSet<string> AudioExts = new(StringComparer.OrdinalIgnoreCase)
         { ".mp3", ".wav", ".m4a", ".flac", ".aac", ".wma", ".ogg" };
 
-    private readonly string _filePath;
+    private string _filePath;
     private readonly bool _darkTheme;
     private readonly WallpaperEntry? _wallpaperEntry;
     private readonly Action<WallpaperEntry>? _onApplyWallpaper;
     private readonly Action<WallpaperEntry>? _onToggleFavorite;
     private readonly Func<Action<string>, Task<(bool Ok, string Message)>>? _onInstallQuickLook;
-    private readonly FileEntry? _fileEntry;
+    private FileEntry? _fileEntry;
+    private readonly IReadOnlyList<FileEntry>? _siblingList;
+    private int _currentIndex;
+    private readonly Action<FileEntry>? _onNavigateSelection;
 
     private ShellPreviewHost? _shellHost;
     private Guid? _shellClsid;
@@ -78,21 +81,27 @@ public partial class QuickPreviewWindow : Window
     private bool _isZoomed;
     private Rect _restoreBounds;
     private bool _isClosed;
+    private long _openedTick;
+    private int _loadSeq;
 
     public QuickPreviewWindow(
         FileEntry entry,
         bool darkTheme,
-        Func<Action<string>, Task<(bool Ok, string Message)>>? onInstallQuickLook = null)
+        Func<Action<string>, Task<(bool Ok, string Message)>>? onInstallQuickLook = null,
+        IReadOnlyList<FileEntry>? siblingList = null,
+        int currentIndex = -1,
+        Action<FileEntry>? onNavigateSelection = null)
     {
         InitializeComponent();
         _filePath = entry.FullPath;
         _fileEntry = entry;
         _darkTheme = darkTheme;
         _onInstallQuickLook = onInstallQuickLook;
+        _siblingList = siblingList;
+        _currentIndex = currentIndex;
+        _onNavigateSelection = onNavigateSelection;
+        _openedTick = Environment.TickCount64;
 
-        TitleText.Text = entry.Name;
-        FileIconImg.Source = entry.Icon ?? IconHelper.GetIcon(entry.FullPath, entry.IsDirectory, 24);
-        FooterPath.Text = $"{entry.FullPath}   ·   空格 / Esc 关闭 · Alt+Enter 打开文件位置";
         WindowStartupLocation = WindowStartupLocation.Manual;
 
         string previewExt = (Path.GetExtension(entry.FullPath) ?? string.Empty).ToLowerInvariant();
@@ -103,6 +112,57 @@ public partial class QuickPreviewWindow : Window
             Height = Math.Min(700, Math.Max(540, wa.Height * 0.78));
         }
 
+        UpdateSiblingNavUi();
+        ApplyEntryHeaderAndLoad(entry);
+    }
+
+    private void UpdateSiblingNavUi()
+    {
+        if (_siblingList != null && _siblingList.Count > 1 && _currentIndex >= 0 && _currentIndex < _siblingList.Count)
+        {
+            SiblingNavPanel.Visibility = Visibility.Visible;
+            SiblingIndexText.Text = $"{_currentIndex + 1} / {_siblingList.Count}";
+            PrevFileBtn.IsEnabled = _currentIndex > 0;
+            NextFileBtn.IsEnabled = _currentIndex < _siblingList.Count - 1;
+        }
+        else
+        {
+            SiblingNavPanel.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void NavigateSibling(int delta)
+    {
+        if (_siblingList == null || _siblingList.Count <= 1 || _currentIndex < 0) return;
+        int next = Math.Clamp(_currentIndex + delta, 0, _siblingList.Count - 1);
+        if (next == _currentIndex) return;
+
+        _currentIndex = next;
+        var nextEntry = _siblingList[next];
+        _fileEntry = nextEntry;
+        _filePath = nextEntry.FullPath;
+        _openedTick = Environment.TickCount64;
+        _onNavigateSelection?.Invoke(nextEntry);
+        UpdateSiblingNavUi();
+        ApplyEntryHeaderAndLoad(nextEntry);
+    }
+
+    private void PrevFileBtn_Click(object sender, RoutedEventArgs e) => NavigateSibling(-1);
+    private void NextFileBtn_Click(object sender, RoutedEventArgs e) => NavigateSibling(1);
+
+    private void ApplyEntryHeaderAndLoad(FileEntry entry)
+    {
+        Interlocked.Increment(ref _loadSeq);
+        StopMediaPlayback();
+        DisposeShellHost();
+        HideAllPreviewViews();
+        TogglePreviewModeBtn.Visibility = Visibility.Collapsed;
+        _shellClsid = null;
+        _usingBuiltInMode = false;
+
+        TitleText.Text = entry.Name;
+        FileIconImg.Source = entry.Icon ?? IconHelper.GetIcon(entry.FullPath, entry.IsDirectory, 24);
+        FooterPath.Text = $"{entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
         LoadPreview(entry);
     }
 
@@ -296,13 +356,28 @@ public partial class QuickPreviewWindow : Window
             return;
         }
 
-        // 6. Native Windows Shell IPreviewHandler first (Word / Excel / PPT / PDF / CAD / Markdown / SVG / HTML)
-        // Defer mount to Background priority so the preview window pops open instantly (~15ms)!
+        // 6. Office (.docx / .xlsx / .xlsm / .pptx): instant 40ms styled built-in view by default!
+        // User can click "📄 原版排版" anytime to mount Microsoft's native previewer (zero white-box wait).
         var clsid = ShellPreviewHost.FindPreviewHandlerClsid(ext);
+        bool isInstantOffice = WordExts.Contains(ext) || ExcelExts.Contains(ext) || PptExts.Contains(ext);
+        if (isInstantOffice)
+        {
+            _shellClsid = clsid;
+            _usingBuiltInMode = true;
+            if (clsid.HasValue)
+            {
+                TogglePreviewModeBtn.Visibility = Visibility.Visible;
+                TogglePreviewModeBtn.Content = "📄 原版排版";
+            }
+            LoadBuiltInFallback(entry, ext, shellFailed: false);
+            return;
+        }
+
+        // 7. Native Windows Shell IPreviewHandler first for PDF / CAD (.dwg) / Markdown / SVG / HTML / old .doc/.xls/.ppt
         if (clsid.HasValue)
         {
             _shellClsid = clsid;
-            bool hasFastBuiltIn = ExcelExts.Contains(ext) || WordExts.Contains(ext) || PptExts.Contains(ext) || ext is ".md" or ".html" or ".htm" or ".svg";
+            bool hasFastBuiltIn = ext is ".md" or ".html" or ".htm" or ".svg";
             if (hasFastBuiltIn)
             {
                 TogglePreviewModeBtn.Visibility = Visibility.Visible;
@@ -313,14 +388,14 @@ public partial class QuickPreviewWindow : Window
             return;
         }
 
-        // 7. Generic plain-text sniffer (covers .pem, .hosts, extensionless configs, unknown text formats <= 512 KB)
+        // 8. Generic plain-text sniffer (covers .pem, .hosts, extensionless configs, unknown text formats <= 512 KB)
         if (LooksLikePlainTextFile(entry.FullPath))
         {
             LoadTextAsync(() => ReadPlainText(entry.FullPath), entry, "文本预览");
             return;
         }
 
-        // 8. Zero-dependency built-in fallbacks (for clean PCs without Office / PDF previewers)
+        // 9. Zero-dependency built-in fallbacks
         LoadBuiltInFallback(entry, ext, shellFailed: false);
     }
 
@@ -328,11 +403,27 @@ public partial class QuickPreviewWindow : Window
     {
         ImagePreview.Visibility = Visibility.Collapsed;
         TextPreview.Visibility = Visibility.Collapsed;
+        WordFlowPreview.Visibility = Visibility.Collapsed;
+        WordFlowPreview.Document = null;
         ExcelPreviewPanel.Visibility = Visibility.Collapsed;
         MediaPreviewPanel.Visibility = Visibility.Collapsed;
         ShellHostContainer.Visibility = Visibility.Collapsed;
         MetaPreview.Visibility = Visibility.Collapsed;
         LoadingText.Visibility = Visibility.Collapsed;
+    }
+
+    private void StopMediaPlayback()
+    {
+        try { _mediaTimer?.Stop(); } catch { }
+        _mediaTimer = null;
+        try
+        {
+            MediaPlayer.Stop();
+            MediaPlayer.Close();
+            MediaPlayer.Source = null;
+        }
+        catch { }
+        _isPlaying = false;
     }
 
     private void DisposeShellHost()
@@ -472,7 +563,27 @@ public partial class QuickPreviewWindow : Window
 
         if (WordExts.Contains(ext))
         {
-            LoadTextAsync(() => DocumentPreviewParser.ParseWord(entry.FullPath), entry, "Word 纯文字速览");
+            int seq = _loadSeq;
+            LoadingText.Text = "正在极速渲染 Word 文档...";
+            LoadingText.Visibility = Visibility.Visible;
+            string path = entry.FullPath;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                if (_isClosed || seq != _loadSeq) return;
+                try
+                {
+                    var flowDoc = DocumentPreviewParser.BuildWordFlowDocument(path, _darkTheme);
+                    LoadingText.Visibility = Visibility.Collapsed;
+                    WordFlowPreview.Document = flowDoc;
+                    WordFlowPreview.Visibility = Visibility.Visible;
+                    FooterPath.Text = $"Word 极速排版  ·  {entry.FullPath}  ·  可点右上角「📄 原版排版」查看插图/红头";
+                }
+                catch (Exception ex)
+                {
+                    LoadingText.Visibility = Visibility.Collapsed;
+                    ShowMetadataFallback(entry, $"Word 快速解析失败（{ex.Message}），可按 Enter 用 Word/WPS 打开。");
+                }
+            });
             return;
         }
 
@@ -861,25 +972,9 @@ public partial class QuickPreviewWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosed = true;
-        try { _mediaTimer?.Stop(); } catch { }
-        _mediaTimer = null;
-        try
-        {
-            MediaPlayer.Stop();
-            MediaPlayer.Close();
-            MediaPlayer.Source = null;
-        }
-        catch { }
-        try
-        {
-            if (_shellHost != null)
-            {
-                ShellHostContainer.Children.Remove(_shellHost);
-                _shellHost.Dispose();
-                _shellHost = null;
-            }
-        }
-        catch { }
+        StopMediaPlayback();
+        DisposeShellHost();
+        WordFlowPreview.Document = null;
         ImagePreview.Source = null;
         base.OnClosed(e);
     }
@@ -888,19 +983,58 @@ public partial class QuickPreviewWindow : Window
 
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key is Key.Space or Key.Escape)
+        if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None)
         {
-            if (e.Key == Key.Space && MediaPreviewPanel.Visibility == Visibility.Visible)
+            // Zero-delay double-Space opens containing folder; single-Space after reading closes cleanly!
+            long elapsed = Environment.TickCount64 - _openedTick;
+            if (_wallpaperEntry == null && elapsed <= 340)
             {
-                // Still allow Space to close cleanly; Escape also closes
-                Close();
                 e.Handled = true;
+                Close();
+                RevealBtn_Click(sender, e);
                 return;
             }
             Close();
             e.Handled = true;
+            return;
         }
-        else if ((e.Key == Key.Enter || e.SystemKey == Key.Enter) && Keyboard.Modifiers == ModifierKeys.Alt)
+        if (e.Key == Key.Escape)
+        {
+            Close();
+            e.Handled = true;
+            return;
+        }
+        if (_wallpaperEntry == null && _siblingList != null && _siblingList.Count > 1)
+        {
+            if (e.Key == Key.Left && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                NavigateSibling(-1);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Right && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                NavigateSibling(1);
+                e.Handled = true;
+                return;
+            }
+            bool allowUpDownNav = TextPreview.Visibility != Visibility.Visible
+                                  && WordFlowPreview.Visibility != Visibility.Visible
+                                  && ExcelPreviewPanel.Visibility != Visibility.Visible;
+            if (allowUpDownNav && e.Key == Key.Up && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                NavigateSibling(-1);
+                e.Handled = true;
+                return;
+            }
+            if (allowUpDownNav && e.Key == Key.Down && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                NavigateSibling(1);
+                e.Handled = true;
+                return;
+            }
+        }
+        if ((e.Key == Key.Enter || e.SystemKey == Key.Enter) && Keyboard.Modifiers == ModifierKeys.Alt)
         {
             RevealBtn_Click(sender, e);
             e.Handled = true;

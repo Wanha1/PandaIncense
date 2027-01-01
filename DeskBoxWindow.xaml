@@ -303,7 +303,7 @@
                             <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <TextBox x:Name="SearchBox" Grid.Column="1" BorderThickness="0" Background="Transparent"
                                      FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource AccentBrush}"
-                                     VerticalAlignment="Center" TextChanged="SearchBox_TextChanged"/>
+                                     VerticalAlignment="Center" GotFocus="SearchBox_GotFocus" TextChanged="SearchBox_TextChanged"/>
                             <TextBlock x:Name="SearchPlaceholder" Grid.Column="1" Text="搜索本抽屉、全部抽屉与电脑全盘（空格预览）"
                                        FontSize="10.8" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
                             <Button x:Name="ClearSearchBtn" Grid.Column="2" Content="✕" Visibility="Collapsed"

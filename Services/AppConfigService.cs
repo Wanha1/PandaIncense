@@ -81,6 +81,9 @@ public class WorkbenchConfig
     public bool PreferBuiltInPreview { get; set; } = false;
     public bool DismissEverythingHint { get; set; } = false;
 
+    // v3.10.0 高频打开频次（用于搜索排序自动加权，上限 120 条防膨胀）
+    public Dictionary<string, int> FileOpenCounts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     [JsonIgnore]
     public bool IsFirstLaunch { get; set; }
 }
@@ -110,6 +113,9 @@ public static class AppConfigService
         cfg.CustomWallpaperFolders ??= new List<string>();
         cfg.ClassificationRules ??= new List<DesktopRule>();
         cfg.Boxes ??= new List<DeskBoxConfig>();
+        cfg.FileOpenCounts = cfg.FileOpenCounts != null
+            ? new Dictionary<string, int>(cfg.FileOpenCounts, StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         if (string.IsNullOrWhiteSpace(cfg.ThemeMode)) cfg.ThemeMode = "Auto";
         if (cfg.WindowWidth is < 340 or > 720) cfg.WindowWidth = 436;
         if (cfg.FloatingDrawerWidth.HasValue) cfg.FloatingDrawerWidth = Math.Clamp(cfg.FloatingDrawerWidth.Value, 420, 1200);

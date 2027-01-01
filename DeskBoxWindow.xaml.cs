@@ -1844,14 +1844,33 @@ public partial class DeskBoxWindow : Window
     {
         foreach (var tok in tokens)
         {
-            if (!fe.Name.Contains(tok, StringComparison.OrdinalIgnoreCase) &&
+            if (!PinyinHelper.MatchesQueryOrPinyin(fe.Name, tok) &&
                 !fe.SourceTag.Contains(tok, StringComparison.OrdinalIgnoreCase) &&
-                !fe.DirectoryPath.Contains(tok, StringComparison.OrdinalIgnoreCase))
+                !PinyinHelper.MatchesQueryOrPinyin(fe.DirectoryPath, tok))
             {
                 return false;
             }
         }
         return true;
+    }
+
+    private void SearchBox_GotFocus(object sender, RoutedEventArgs e)
+    {
+        SystemSearchService.WarmUpWindowsIndexAsync();
+    }
+
+    private void PreviewEntryWithSiblings(FileEntry fe)
+    {
+        var list = FileListBox.Items.OfType<FileEntry>().ToList();
+        int idx = list.FindIndex(x => string.Equals(x.FullPath, fe.FullPath, StringComparison.OrdinalIgnoreCase));
+        _host.QuickPreviewEntryPublic(fe, list, idx, nextFe =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                FileListBox.SelectedItem = nextFe;
+                FileListBox.ScrollIntoView(nextFe);
+            });
+        });
     }
 
     private void ApplyFilter()
@@ -1913,6 +1932,8 @@ public partial class DeskBoxWindow : Window
             }
         }
 
+        tier1 = tier1.OrderByDescending(f => _host.GetUsageBoostScore(f.FullPath)).ToList();
+
         // Tier 2: other drawers matches immediately below (0ms)
         var tier2 = _host.SearchOtherDrawersPublic(tokens, BoxConfig.Id, seen, maxResults: 25);
         foreach (var fe in tier2) seen.Add(fe.FullPath);
@@ -1948,7 +1969,7 @@ public partial class DeskBoxWindow : Window
         {
             try
             {
-                await Task.Delay(160, cts.Token).ConfigureAwait(false);
+                await Task.Delay(45, cts.Token).ConfigureAwait(false);
                 if (cts.IsCancellationRequested) return;
 
                 var resp = await SystemSearchService.SearchFullDiskAsync(query, maxResults: 30, cts.Token).ConfigureAwait(false);
@@ -2141,7 +2162,7 @@ public partial class DeskBoxWindow : Window
         mOpen.Click += (_, _) => { foreach (var fe in GetSelectedEntries().Take(5)) _host.OpenEntryPublic(fe); };
 
         var mPreview = new MenuItem { Header = "快速预览 (Space)" };
-        mPreview.Click += (_, _) => { if (FileListBox.SelectedItem is FileEntry fe) _host.QuickPreviewEntryPublic(fe); };
+        mPreview.Click += (_, _) => { if (FileListBox.SelectedItem is FileEntry fe) PreviewEntryWithSiblings(fe); };
 
         var mReveal = new MenuItem { Header = "打开文件位置 (Alt+Enter)" };
         mReveal.Click += (_, _) => { if (FileListBox.SelectedItem is FileEntry fe) _host.RevealInExplorerPublic(fe); };
@@ -2415,7 +2436,7 @@ public partial class DeskBoxWindow : Window
                              ?? (FileListBox.Items.Count > 0 ? FileListBox.Items[0] as FileEntry : null);
                 if (target != null)
                 {
-                    _host.QuickPreviewEntryPublic(target);
+                    PreviewEntryWithSiblings(target);
                     e.Handled = true;
                     return;
                 }
@@ -2458,7 +2479,7 @@ public partial class DeskBoxWindow : Window
         }
         if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None && FileListBox.SelectedItem is FileEntry fe)
         {
-            _host.QuickPreviewEntryPublic(fe);
+            PreviewEntryWithSiblings(fe);
             e.Handled = true;
             return;
         }
@@ -2577,6 +2598,24 @@ public partial class DeskBoxWindow : Window
 
         _deferSingleSelectOnMouseUp = false;
         _isDraggingFilesOut = true;
+        bool dodged = false;
+        System.Windows.GiveFeedbackEventHandler feedbackHandler = (_, _) =>
+        {
+            bool outside = !IsCursorInsideWindowBounds(-4.0);
+            if (outside && !dodged)
+            {
+                dodged = true;
+                RootGlass.Opacity = 0.14;
+                SetBlurState(false);
+            }
+            else if (!outside && dodged)
+            {
+                dodged = false;
+                RootGlass.Opacity = 1.0;
+                SetBlurState(true);
+            }
+        };
+        FileListBox.GiveFeedback += feedbackHandler;
         try
         {
             var paths = selected.Select(f => f.FullPath).ToArray();
@@ -2586,8 +2625,15 @@ public partial class DeskBoxWindow : Window
         catch { }
         finally
         {
+            FileListBox.GiveFeedback -= feedbackHandler;
+            RootGlass.Opacity = 1.0;
+            SetBlurState(true);
             _isDraggingFilesOut = false;
             _canStartFileDrag = false;
+            if (dodged && !_isPeeking && BoxConfig.EdgeDockMode is "Top" or "Right" && !IsCursorInsideWindowBounds(4.0))
+            {
+                DockToEdgeHidden(animate: true);
+            }
         }
     }
 

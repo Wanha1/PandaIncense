@@ -45,6 +45,11 @@ public static class SystemSearchService
     private static List<StartMenuAppHit>? _startMenuCache;
     private static DateTime _startMenuCacheUtc = DateTime.MinValue;
 
+    private static readonly object WinIndexConnLock = new();
+    private static object? _warmWinIndexConn;
+    private static System.Threading.Timer? _winIndexIdleCloseTimer;
+    private const int WinIndexIdleTimeoutMs = 15000;
+
     private static readonly string[] StartMenuNoiseKeywords =
     {
         "卸载", "uninstall", "readme", "help", "manual", "website",
@@ -128,6 +133,68 @@ public static class SystemSearchService
 
     public static string GetDefaultEngineStatusLabel()
         => IsEverythingRunning() ? "⚡ Everything 全盘已联动" : "🔍 Windows 系统全盘索引";
+
+    /// <summary>
+    /// Opens a reusable Windows Search Index connection in the background when the search box gains focus.
+    /// Automatically closes and releases COM handles after 15s of inactivity (zero idle RAM).
+    /// </summary>
+    public static void WarmUpWindowsIndexAsync()
+    {
+        if (IsEverythingRunning()) return;
+        _ = Task.Run(() =>
+        {
+            lock (WinIndexConnLock)
+            {
+                try
+                {
+                    EnsureWarmConnectionLocked();
+                    ResetIdleCloseTimerLocked();
+                }
+                catch { }
+            }
+        });
+    }
+
+    private static object? EnsureWarmConnectionLocked()
+    {
+        if (_warmWinIndexConn != null) return _warmWinIndexConn;
+        var connType = Type.GetTypeFromProgID("ADODB.Connection");
+        if (connType == null) return null;
+        var conn = Activator.CreateInstance(connType);
+        if (conn == null) return null;
+        const string connStr = "Provider=Search.CollatorDSO;Extended Properties=\"Application=Windows\";";
+        InvokeMethod(conn, "Open", connStr);
+        _warmWinIndexConn = conn;
+        return conn;
+    }
+
+    private static void ResetIdleCloseTimerLocked()
+    {
+        if (_winIndexIdleCloseTimer == null)
+        {
+            _winIndexIdleCloseTimer = new System.Threading.Timer(_ =>
+            {
+                lock (WinIndexConnLock)
+                {
+                    CloseWarmConnectionLocked();
+                }
+            }, null, WinIndexIdleTimeoutMs, Timeout.Infinite);
+        }
+        else
+        {
+            _winIndexIdleCloseTimer.Change(WinIndexIdleTimeoutMs, Timeout.Infinite);
+        }
+    }
+
+    private static void CloseWarmConnectionLocked()
+    {
+        if (_warmWinIndexConn != null)
+        {
+            try { InvokeMethod(_warmWinIndexConn, "Close"); } catch { }
+            try { Marshal.FinalReleaseComObject(_warmWinIndexConn); } catch { }
+            _warmWinIndexConn = null;
+        }
+    }
 
     public static List<StartMenuAppHit> GetStartMenuApps(bool forceRefresh = false)
     {
@@ -472,91 +539,97 @@ public static class SystemSearchService
             .ToList();
         if (tokens.Count == 0) return (hits, false);
 
-        object? conn = null;
-        object? rs = null;
-        try
+        var clauses = new List<string>(tokens.Count);
+        foreach (var tok in tokens)
         {
-            var connType = Type.GetTypeFromProgID("ADODB.Connection");
-            if (connType == null) return (hits, false);
-
-            conn = Activator.CreateInstance(connType);
-            if (conn == null) return (hits, false);
-
-            const string connStr = "Provider=Search.CollatorDSO;Extended Properties=\"Application=Windows\";";
-            InvokeMethod(conn, "Open", connStr);
-
-            if (ct.IsCancellationRequested) return (hits, false);
-
-            var clauses = new List<string>(tokens.Count);
-            foreach (var tok in tokens)
-            {
-                string escaped = EscapeSqlLikeLiteral(tok);
-                clauses.Add($"System.FileName LIKE '%{escaped}%'");
-            }
-
-            int fetchTop = maxResults + 15;
-            string sql = $"SELECT TOP {fetchTop} System.ItemNameDisplay, System.ItemUrl, System.ItemPathDisplay, System.Size, System.DateModified, System.ItemType " +
-                         $"FROM SystemIndex WHERE {string.Join(" AND ", clauses)} ORDER BY System.DateModified DESC";
-
-            rs = InvokeMethod(conn, "Execute", sql);
-            if (rs == null) return (hits, false);
-
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            while (!ct.IsCancellationRequested)
-            {
-                object? eofObj = GetProperty(rs, "EOF");
-                if (eofObj is true) break;
-
-                object? fields = GetProperty(rs, "Fields");
-                if (fields == null) break;
-
-                string? name = ReadFieldString(fields, "System.ItemNameDisplay");
-                string? itemUrl = ReadFieldString(fields, "System.ItemUrl");
-                string? displayPath = ReadFieldString(fields, "System.ItemPathDisplay");
-                string fullPath = NormalizeSystemIndexPath(itemUrl, displayPath);
-                long sizeBytes = ReadFieldLong(fields, "System.Size");
-                DateTime modTime = ReadFieldDateTime(fields, "System.DateModified");
-                if (modTime > DateTime.MinValue)
-                {
-                    modTime = modTime.Kind == DateTimeKind.Local
-                        ? modTime
-                        : DateTime.SpecifyKind(modTime, DateTimeKind.Utc).ToLocalTime();
-                }
-                string? itemType = ReadFieldString(fields, "System.ItemType");
-
-                if (!string.IsNullOrWhiteSpace(fullPath) && !IsNoisySystemPath(fullPath) && seen.Add(fullPath))
-                {
-                    if (hits.Count >= maxResults)
-                    {
-                        hasMore = true;
-                        break;
-                    }
-                    bool isDir = string.Equals(itemType, "Directory", StringComparison.OrdinalIgnoreCase);
-                    if (!isDir && sizeBytes <= 0)
-                    {
-                        try { var fi = new FileInfo(fullPath); if (fi.Exists) sizeBytes = fi.Length; } catch { }
-                    }
-                    string displayName = !string.IsNullOrWhiteSpace(name) ? name : Path.GetFileName(fullPath);
-                    string dir = Path.GetDirectoryName(fullPath) ?? string.Empty;
-                    hits.Add(new SystemSearchHit(displayName, fullPath, dir, isDir, modTime, "WindowsIndex", sizeBytes));
-                }
-
-                InvokeMethod(rs, "MoveNext");
-            }
+            string escaped = EscapeSqlLikeLiteral(tok);
+            clauses.Add($"System.FileName LIKE '%{escaped}%'");
         }
-        catch { }
-        finally
+        int fetchTop = maxResults + 15;
+        string sql = $"SELECT TOP {fetchTop} System.ItemNameDisplay, System.ItemUrl, System.ItemPathDisplay, System.Size, System.DateModified, System.ItemType " +
+                     $"FROM SystemIndex WHERE {string.Join(" AND ", clauses)} ORDER BY System.DateModified DESC";
+
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            if (rs != null)
+            if (ct.IsCancellationRequested) return (hits, false);
+            object? rs = null;
+            bool failed = false;
+
+            lock (WinIndexConnLock)
             {
-                try { InvokeMethod(rs, "Close"); } catch { }
-                try { Marshal.FinalReleaseComObject(rs); } catch { }
+                try
+                {
+                    var conn = EnsureWarmConnectionLocked();
+                    if (conn == null) return (hits, false);
+                    ResetIdleCloseTimerLocked();
+
+                    if (ct.IsCancellationRequested) return (hits, false);
+
+                    rs = InvokeMethod(conn, "Execute", sql);
+                    if (rs == null) return (hits, false);
+
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    while (!ct.IsCancellationRequested)
+                    {
+                        object? eofObj = GetProperty(rs, "EOF");
+                        if (eofObj is true) break;
+
+                        object? fields = GetProperty(rs, "Fields");
+                        if (fields == null) break;
+
+                        string? name = ReadFieldString(fields, "System.ItemNameDisplay");
+                        string? itemUrl = ReadFieldString(fields, "System.ItemUrl");
+                        string? displayPath = ReadFieldString(fields, "System.ItemPathDisplay");
+                        string fullPath = NormalizeSystemIndexPath(itemUrl, displayPath);
+                        long sizeBytes = ReadFieldLong(fields, "System.Size");
+                        DateTime modTime = ReadFieldDateTime(fields, "System.DateModified");
+                        if (modTime > DateTime.MinValue)
+                        {
+                            modTime = modTime.Kind == DateTimeKind.Local
+                                ? modTime
+                                : DateTime.SpecifyKind(modTime, DateTimeKind.Utc).ToLocalTime();
+                        }
+                        string? itemType = ReadFieldString(fields, "System.ItemType");
+
+                        if (!string.IsNullOrWhiteSpace(fullPath) && !IsNoisySystemPath(fullPath) && seen.Add(fullPath))
+                        {
+                            if (hits.Count >= maxResults)
+                            {
+                                hasMore = true;
+                                break;
+                            }
+                            bool isDir = string.Equals(itemType, "Directory", StringComparison.OrdinalIgnoreCase);
+                            if (!isDir && sizeBytes <= 0)
+                            {
+                                try { var fi = new FileInfo(fullPath); if (fi.Exists) sizeBytes = fi.Length; } catch { }
+                            }
+                            string displayName = !string.IsNullOrWhiteSpace(name) ? name : Path.GetFileName(fullPath);
+                            string dir = Path.GetDirectoryName(fullPath) ?? string.Empty;
+                            hits.Add(new SystemSearchHit(displayName, fullPath, dir, isDir, modTime, "WindowsIndex", sizeBytes));
+                        }
+
+                        InvokeMethod(rs, "MoveNext");
+                    }
+                }
+                catch
+                {
+                    failed = true;
+                    CloseWarmConnectionLocked();
+                }
+                finally
+                {
+                    if (rs != null)
+                    {
+                        try { InvokeMethod(rs, "Close"); } catch { }
+                        try { Marshal.FinalReleaseComObject(rs); } catch { }
+                    }
+                    ResetIdleCloseTimerLocked();
+                }
             }
-            if (conn != null)
-            {
-                try { InvokeMethod(conn, "Close"); } catch { }
-                try { Marshal.FinalReleaseComObject(conn); } catch { }
-            }
+
+            if (!failed) break;
+            hits.Clear();
+            hasMore = false;
         }
 
         return (hits, hasMore);

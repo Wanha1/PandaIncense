@@ -138,6 +138,7 @@ public partial class QuickSearchWindow : Window
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        SystemSearchService.WarmUpWindowsIndexAsync();
         EngineStatusText.Text = SystemSearchService.GetDefaultEngineStatusLabel();
         RefreshResults();
         var hwnd = new WindowInteropHelper(this).Handle;
@@ -218,6 +219,7 @@ public partial class QuickSearchWindow : Window
         foreach (var tok in tokens)
         {
             if (item.Title.Contains(tok, StringComparison.OrdinalIgnoreCase)) score += 45;
+            else if (PinyinHelper.MatchesQueryOrPinyin(item.Title, tok)) score += 34;
             else if (item.BadgeText.Contains(tok, StringComparison.OrdinalIgnoreCase)) score += 22;
             else if (item.Subtitle.Contains(tok, StringComparison.OrdinalIgnoreCase) ||
                      item.FilePath.Contains(tok, StringComparison.OrdinalIgnoreCase)) score += 16;
@@ -317,7 +319,7 @@ public partial class QuickSearchWindow : Window
         {
             try
             {
-                await Task.Delay(160, cts.Token).ConfigureAwait(false);
+                await Task.Delay(45, cts.Token).ConfigureAwait(false);
                 if (cts.IsCancellationRequested) return;
 
                 var resp = await SystemSearchService.SearchFullDiskAsync(query, maxResults: 35, cts.Token).ConfigureAwait(false);

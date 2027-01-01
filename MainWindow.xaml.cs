@@ -506,7 +506,12 @@ public partial class MainWindow : Window
 
     public void TriggerArchiveOldDesktopFiles() => ArchiveOldFiles_Click(this, new RoutedEventArgs());
     public void OpenEntryPublic(FileEntry fe) => OpenEntry(fe);
-    public void QuickPreviewEntryPublic(FileEntry fe) => QuickPreviewEntry(fe);
+    public void QuickPreviewEntryPublic(
+        FileEntry fe,
+        IReadOnlyList<FileEntry>? siblingList = null,
+        int currentIndex = -1,
+        Action<FileEntry>? onNavigateSelection = null)
+        => QuickPreviewEntry(fe, siblingList, currentIndex, onNavigateSelection);
     public void RevealInExplorerPublic(FileEntry fe) => RevealInExplorer(fe);
     public void TogglePinPublic(FileEntry fe) => TogglePin(fe);
     public void BatchTogglePinPublic(List<FileEntry> entries)
@@ -543,9 +548,9 @@ public partial class MainWindow : Window
         {
             foreach (var tok in toks)
             {
-                if (!fe.Name.Contains(tok, StringComparison.OrdinalIgnoreCase) &&
+                if (!PinyinHelper.MatchesQueryOrPinyin(fe.Name, tok) &&
                     !fe.SourceTag.Contains(tok, StringComparison.OrdinalIgnoreCase) &&
-                    !fe.DirectoryPath.Contains(tok, StringComparison.OrdinalIgnoreCase))
+                    !PinyinHelper.MatchesQueryOrPinyin(fe.DirectoryPath, tok))
                 {
                     return false;
                 }
@@ -577,7 +582,9 @@ public partial class MainWindow : Window
                 Scan(box.GetCachedItems());
             }
         }
-        return results;
+        return results
+            .OrderByDescending(f => GetUsageBoostScore(f.FullPath))
+            .ToList();
     }
     public void ExitPeekAllPublic()
     {
@@ -2885,7 +2892,33 @@ public partial class MainWindow : Window
         return cm;
     }
 
-    private void QuickPreviewEntry(FileEntry fe)
+    public int GetUsageBoostScore(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return 0;
+        return _config.FileOpenCounts.TryGetValue(path, out int c) ? Math.Min(28, c * 4) : 0;
+    }
+
+    private void RecordFileOpen(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        _config.FileOpenCounts.TryGetValue(path, out int cur);
+        _config.FileOpenCounts[path] = Math.Min(999, cur + 1);
+        if (_config.FileOpenCounts.Count > 120)
+        {
+            var top = _config.FileOpenCounts
+                .OrderByDescending(kv => kv.Value)
+                .Take(100)
+                .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+            _config.FileOpenCounts = top;
+        }
+        SaveConfigDebounced();
+    }
+
+    private void QuickPreviewEntry(
+        FileEntry fe,
+        IReadOnlyList<FileEntry>? siblingList = null,
+        int currentIndex = -1,
+        Action<FileEntry>? onNavigateSelection = null)
     {
         if (!_config.PreferBuiltInPreview)
         {
@@ -2912,7 +2945,10 @@ public partial class MainWindow : Window
         var win = new QuickPreviewWindow(
             fe,
             _isDarkTheme,
-            onProgress => PluginManagerService.InstallOrUpdatePluginAsync("quicklook", isUpdate: false, onProgress));
+            onProgress => PluginManagerService.InstallOrUpdatePluginAsync("quicklook", isUpdate: false, onProgress),
+            siblingList,
+            currentIndex,
+            onNavigateSelection);
         win.Closed += (_, _) =>
         {
             if (ReferenceEquals(_activePreviewWindow, win)) _activePreviewWindow = null;
@@ -2927,6 +2963,7 @@ public partial class MainWindow : Window
         try
         {
             Process.Start(new ProcessStartInfo { FileName = fe.FullPath, UseShellExecute = true });
+            RecordFileOpen(fe.FullPath);
             SetStatus("已打开：" + fe.Name);
         }
         catch (Exception ex)
@@ -3922,7 +3959,7 @@ public partial class MainWindow : Window
         var win = new QuickSearchWindow(
             corpus,
             _isDarkTheme,
-            QuickPreviewEntry,
+            fe => QuickPreviewEntry(fe),
             OpenEntry,
             LaunchAppShortcut);
         win.Closed += (_, _) =>
@@ -4056,7 +4093,10 @@ public partial class MainWindow : Window
             else if (app.SystemKind == SystemShortcutKind.RecycleBin)
                 Process.Start(new ProcessStartInfo("explorer.exe", "shell:RecycleBinFolder") { UseShellExecute = true });
             else if (!string.IsNullOrWhiteSpace(app.FullPath))
+            {
                 Process.Start(new ProcessStartInfo { FileName = app.FullPath, UseShellExecute = true });
+                RecordFileOpen(app.FullPath);
+            }
         }
         catch (Exception ex)
         {
