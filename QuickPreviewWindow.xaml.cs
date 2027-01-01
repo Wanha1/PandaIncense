@@ -30,8 +30,12 @@ public partial class QuickPreviewWindow : Window
         { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ico" };
 
     private static readonly HashSet<string> TextExts = new(StringComparer.OrdinalIgnoreCase)
-        { ".txt", ".md", ".json", ".xml", ".yaml", ".yml", ".csv", ".log", ".ini", ".cfg",
-          ".html", ".htm", ".css", ".js", ".ts", ".cs", ".py", ".ps1", ".bat", ".cmd", ".sql", ".sh", ".bas" };
+        { ".txt", ".json", ".xml", ".yaml", ".yml", ".csv", ".log", ".ini", ".cfg",
+          ".css", ".js", ".ts", ".cs", ".py", ".ps1", ".bat", ".cmd", ".sql", ".sh", ".bas" };
+
+    private static readonly HashSet<string> RichShellCandidateExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".pdf", ".docx", ".doc", ".docm", ".rtf", ".xlsx", ".xls", ".xlsm", ".xlsb",
+          ".pptx", ".ppt", ".pptm", ".md", ".html", ".htm", ".svg", ".dwg", ".dxf" };
 
     private static readonly HashSet<string> ExcelExts = new(StringComparer.OrdinalIgnoreCase)
         { ".xlsx", ".xlsm" };
@@ -80,6 +84,14 @@ public partial class QuickPreviewWindow : Window
         FileIconImg.Source = entry.Icon ?? IconHelper.GetIcon(entry.FullPath, entry.IsDirectory, 24);
         FooterPath.Text = $"{entry.FullPath}   ·   空格 / Esc 关闭 · Alt+Enter 打开文件位置";
         WindowStartupLocation = WindowStartupLocation.Manual;
+
+        string previewExt = (Path.GetExtension(entry.FullPath) ?? string.Empty).ToLowerInvariant();
+        if (!entry.IsDirectory && RichShellCandidateExts.Contains(previewExt))
+        {
+            var wa = GetCursorMonitorWorkAreaDips();
+            Width = Math.Min(960, Math.Max(780, wa.Width * 0.72));
+            Height = Math.Min(700, Math.Max(540, wa.Height * 0.78));
+        }
 
         LoadPreview(entry);
     }
@@ -253,7 +265,72 @@ public partial class QuickPreviewWindow : Window
             catch { }
         }
 
-        // 3. Excel (.xlsx / .xlsm) multi-sheet real DataGrid
+        // 3. Plain text / code (fast themed preview)
+        if (TextExts.Contains(ext))
+        {
+            LoadTextAsync(() => ReadPlainText(entry.FullPath), entry, "文本预览");
+            return;
+        }
+
+        // 4. ZIP archive listing
+        if (ZipExts.Contains(ext))
+        {
+            LoadTextAsync(() => DocumentPreviewParser.ParseZipArchive(entry.FullPath), entry, "压缩包目录");
+            return;
+        }
+
+        // 5. Audio / Video
+        if (VideoExts.Contains(ext) || AudioExts.Contains(ext))
+        {
+            StartMediaPreview(entry.FullPath, AudioExts.Contains(ext));
+            return;
+        }
+
+        // 6. Native Windows Shell IPreviewHandler first (Word / Excel / PPT / PDF / CAD / Markdown / SVG / HTML)
+        // Gives 100% original layout when Office / PDF / CAD / PowerToys previewers are installed!
+        var clsid = ShellPreviewHost.FindPreviewHandlerClsid(ext);
+        if (clsid.HasValue)
+        {
+            try
+            {
+                FooterPath.Text = $"系统原版预览  ·  {entry.FullPath}   ·   空格 / Esc 关闭 · Enter 打开";
+                _shellHost = new ShellPreviewHost(entry.FullPath, clsid.Value)
+                {
+                    OnLoadFailed = () =>
+                    {
+                        if (_isClosed) return;
+                        try
+                        {
+                            if (_shellHost != null)
+                            {
+                                ShellHostContainer.Children.Remove(_shellHost);
+                                _shellHost.Dispose();
+                                _shellHost = null;
+                            }
+                        }
+                        catch { }
+                        ShellHostContainer.Visibility = Visibility.Collapsed;
+                        LoadBuiltInFallback(entry, ext, shellFailed: true);
+                    }
+                };
+                ShellHostContainer.Children.Clear();
+                ShellHostContainer.Children.Add(_shellHost);
+                ShellHostContainer.Visibility = Visibility.Visible;
+                return;
+            }
+            catch
+            {
+                _shellHost = null;
+                ShellHostContainer.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        // 7. Zero-dependency built-in fallbacks (for clean PCs without Office / PDF previewers)
+        LoadBuiltInFallback(entry, ext, shellFailed: false);
+    }
+
+    private void LoadBuiltInFallback(FileEntry entry, string ext, bool shellFailed)
+    {
         if (ExcelExts.Contains(ext))
         {
             LoadingText.Visibility = Visibility.Visible;
@@ -288,91 +365,41 @@ public partial class QuickPreviewWindow : Window
             return;
         }
 
-        // 4. Word (.docx)
         if (WordExts.Contains(ext))
         {
-            LoadTextAsync(() => DocumentPreviewParser.ParseWord(entry.FullPath), entry, "Word 文档速览");
+            LoadTextAsync(() => DocumentPreviewParser.ParseWord(entry.FullPath), entry, "Word 纯文字速览");
             return;
         }
 
-        // 5. PowerPoint (.pptx)
         if (PptExts.Contains(ext))
         {
             LoadTextAsync(() => DocumentPreviewParser.ParsePowerPoint(entry.FullPath), entry, "PPT 大纲速览");
             return;
         }
 
-        // 6. ZIP archive listing
-        if (ZipExts.Contains(ext))
+        if (ext is ".md" or ".html" or ".htm" or ".svg")
         {
-            LoadTextAsync(() => DocumentPreviewParser.ParseZipArchive(entry.FullPath), entry, "压缩包目录");
+            LoadTextAsync(() => ReadPlainText(entry.FullPath), entry, "源码速览");
             return;
         }
 
-        // 7. Plain text / code
-        if (TextExts.Contains(ext))
-        {
-            LoadTextAsync(() => ReadPlainText(entry.FullPath), entry, "文本预览");
-            return;
-        }
-
-        // 8. Audio / Video
-        if (VideoExts.Contains(ext) || AudioExts.Contains(ext))
-        {
-            StartMediaPreview(entry.FullPath, AudioExts.Contains(ext));
-            return;
-        }
-
-        // 9. PDF / other files with Windows Shell IPreviewHandler (e.g. Adobe / Foxit / WPS)
         if (ext == ".pdf")
         {
-            var clsid = ShellPreviewHost.FindPreviewHandlerClsid(ext);
-            if (clsid.HasValue)
-            {
-                try
-                {
-                    _shellHost = new ShellPreviewHost(entry.FullPath, clsid.Value)
-                    {
-                        OnLoadFailed = () =>
-                        {
-                            if (_isClosed) return;
-                            try
-                            {
-                                if (_shellHost != null)
-                                {
-                                    ShellHostContainer.Children.Remove(_shellHost);
-                                    _shellHost.Dispose();
-                                    _shellHost = null;
-                                }
-                            }
-                            catch { }
-                            ShellHostContainer.Visibility = Visibility.Collapsed;
-                            ShowMetadataFallback(
-                                entry,
-                                "系统原生 PDF 预览器加载失败。\n你可以按 Enter 用默认软件打开，或安装轻量开源插件 QuickLook 查看完整 PDF 排版。",
-                                offerQuickLook: true);
-                        }
-                    };
-                    ShellHostContainer.Children.Clear();
-                    ShellHostContainer.Children.Add(_shellHost);
-                    ShellHostContainer.Visibility = Visibility.Visible;
-                    return;
-                }
-                catch
-                {
-                    _shellHost = null;
-                    ShellHostContainer.Visibility = Visibility.Collapsed;
-                }
-            }
-
             ShowMetadataFallback(
                 entry,
-                "当前系统未注册原生 PDF 预览器。\n你可以按 Enter 用默认软件打开，或安装轻量开源插件 QuickLook 查看完整 PDF 排版。",
+                shellFailed
+                    ? "系统原生 PDF 预览器加载失败。\n你可以按 Enter 用默认软件打开，或安装轻量开源插件 QuickLook 查看完整 PDF 排版。"
+                    : "当前系统未注册原生 PDF 预览器。\n你可以按 Enter 用默认软件打开，或安装轻量开源插件 QuickLook 查看完整 PDF 排版。",
                 offerQuickLook: true);
             return;
         }
 
-        ShowMetadataFallback(entry, null, offerQuickLook: PluginManagerService.ProbeQuickLook().IsInstalled == false);
+        ShowMetadataFallback(
+            entry,
+            shellFailed
+                ? "系统预览器加载此文件失败，可按 Enter 用默认程序打开。"
+                : null,
+            offerQuickLook: !PluginManagerService.ProbeQuickLook().IsInstalled);
     }
 
     private void LoadTextAsync(Func<string> loader, FileEntry entry, string modeLabel)
