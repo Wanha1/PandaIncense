@@ -372,6 +372,7 @@ public partial class QuickSearchWindow : Window
                 IsDirectory = h.IsDirectory,
                 ModifiedTime = h.ModifiedTime,
                 CreatedTime = h.ModifiedTime,
+                SizeBytes = h.SizeBytes,
                 SourceTag = isEv ? "全盘" : "索引",
                 Icon = IconHelper.GetIcon(h.FullPath, h.IsDirectory, 24)
             };

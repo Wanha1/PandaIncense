@@ -525,6 +525,20 @@ public class DesktopWindowHelper : IDisposable
         }
     }
 
+    /// <summary>
+    /// Temporarily floats an edge-docked drawer above normal apps (browser/chat/editor) when hovered,
+    /// without stealing keyboard focus from the user's active window.
+    /// </summary>
+    public void SetHoverTopmostMode()
+    {
+        IsPeeking = true;
+        if (_hwnd == IntPtr.Zero) return;
+
+        SetWindowLongPtr64(_hwnd, GWLP_HWNDPARENT, IntPtr.Zero);
+        _window.Topmost = true;
+        SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
     public void SetPeekTopmostMode()
     {
         IsPeeking = true;

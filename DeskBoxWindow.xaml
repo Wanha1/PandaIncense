@@ -144,7 +144,7 @@
         </Style>
 
         <DataTemplate x:Key="BoxFileGridTemplate">
-            <Grid ToolTip="{Binding TooltipText}" Background="Transparent">
+            <Grid ToolTip="{Binding TooltipText}" ToolTipService.InitialShowDelay="650" Background="Transparent">
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                     <Border Width="48" Height="46" CornerRadius="6" ClipToBounds="True" HorizontalAlignment="Center" Margin="0,0,0,4">
                         <Image Source="{Binding GridThumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="Linear"/>
@@ -177,7 +177,7 @@
         </ItemsPanelTemplate>
 
         <DataTemplate x:Key="BoxFileRowTemplate">
-            <Grid ToolTip="{Binding TooltipText}" Background="Transparent">
+            <Grid ToolTip="{Binding TooltipText}" ToolTipService.InitialShowDelay="650" Background="Transparent">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="26"/>
                     <ColumnDefinition Width="*"/>
@@ -313,7 +313,7 @@
                     </Border>
 
                     <!-- Sub-Filter Chips + Contextual Action -->
-                    <Grid Grid.Row="1" Margin="0,0,0,6">
+                    <Grid x:Name="FilterChipsRow" Grid.Row="1" Margin="0,0,0,6">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>

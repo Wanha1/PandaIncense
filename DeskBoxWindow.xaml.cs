@@ -822,8 +822,11 @@ public partial class DeskBoxWindow : Window
         }
     }
 
+    private bool HasActiveSearchQuery => !string.IsNullOrWhiteSpace(SearchBox?.Text);
+
     private void DockToEdgeHidden(bool animate = true)
     {
+        if (SearchBox?.IsFocused == true) Keyboard.ClearFocus();
         var wa = GetWorkAreaDips();
         if (!_isEdgeHidden && !_isAnimatingBounds && Height >= 220)
         {
@@ -858,6 +861,7 @@ public partial class DeskBoxWindow : Window
                 ParkOffScreenHidden(parkLeft, parkTop, fullW, fullH);
                 UpdateEdgeHintBars();
                 SetBlurState(false);
+                if (!_isPeeking) _windowHelper.SetDesktopLayerMode(showWindow: false);
                 SyncLeaveTimerInterval();
                 SyncCursorProbeTimer();
                 return;
@@ -878,6 +882,7 @@ public partial class DeskBoxWindow : Window
                         UpdateEdgeHintBars();
                         UpdateResizeGrips();
                         SetBlurState(false);
+                        if (!_isPeeking) _windowHelper.SetDesktopLayerMode(showWindow: false);
                         _host.NotifyDrawerHiddenForTrim();
                     }
                 });
@@ -888,6 +893,7 @@ public partial class DeskBoxWindow : Window
             StopBoundsAnimation();
             UpdateEdgeHintBars();
             SetBlurState(false);
+            if (!_isPeeking) _windowHelper.SetDesktopLayerMode(showWindow: false);
             Visibility = Visibility.Hidden;
             UpdateResizeGrips();
         }
@@ -915,21 +921,21 @@ public partial class DeskBoxWindow : Window
 
     private void Window_Deactivated(object? sender, EventArgs e)
     {
-        if (SearchBox.IsFocused && string.IsNullOrEmpty(SearchBox.Text))
+        if (SearchBox.IsFocused)
         {
             Keyboard.ClearFocus();
         }
         if (!_isPeeking && !IsCursorInsideWindowBounds(5.0))
         {
-            ScheduleOrRunAutoCollapse();
+            ScheduleOrRunAutoCollapse(ignoreSearchQuery: true);
         }
     }
 
-    private void ScheduleOrRunAutoCollapse()
+    private void ScheduleOrRunAutoCollapse(bool ignoreSearchQuery = false)
     {
         if (_isModalDialogOpen || _isPeeking || _isDraggingHeader || _isDraggingFilesOut || _isResizing) return;
         if (_isAnimatingBounds && _animExpanding) return;
-        if (SearchBox.IsFocused) return;
+        if (!ignoreSearchQuery && HasActiveSearchQuery) return;
         if (FileListBox.ContextMenu?.IsOpen == true || HeaderBar.ContextMenu?.IsOpen == true) return;
 
         bool canCollapse =
@@ -983,6 +989,12 @@ public partial class DeskBoxWindow : Window
         if (!IsVisible)
         {
             Visibility = Visibility.Visible;
+        }
+
+        // Lift drawer above normal apps (browser/chat/editor) without stealing active window focus
+        if (!_isPeeking)
+        {
+            _windowHelper.SetHoverTopmostMode();
         }
 
         if (canSlideTop || canSlideRight)
@@ -1162,7 +1174,7 @@ public partial class DeskBoxWindow : Window
         }
         else
         {
-            if (SearchBox.IsFocused || FileListBox.ContextMenu?.IsOpen == true || HeaderBar.ContextMenu?.IsOpen == true)
+            if (HasActiveSearchQuery || FileListBox.ContextMenu?.IsOpen == true || HeaderBar.ContextMenu?.IsOpen == true)
             {
                 _leaveTimer.Stop();
                 return;
@@ -1229,7 +1241,8 @@ public partial class DeskBoxWindow : Window
 
     private void TryAutoCollapseOnLeave()
     {
-        if (_isModalDialogOpen || IsMouseOver || IsCursorInsideWindowBounds(6.0) || _isPeeking || _isDraggingHeader || _isDraggingFilesOut || SearchBox.IsFocused) return;
+        if (_isModalDialogOpen || IsMouseOver || IsCursorInsideWindowBounds(6.0) || _isPeeking || _isDraggingHeader || _isDraggingFilesOut) return;
+        if (HasActiveSearchQuery && IsActive) return;
         if (FileListBox.ContextMenu?.IsOpen == true || HeaderBar.ContextMenu?.IsOpen == true) return;
 
         if (BoxConfig.EdgeDockMode is "Top" or "Right")
@@ -1854,6 +1867,8 @@ public partial class DeskBoxWindow : Window
             _lastDiskSearchHits = new();
             _lastDiskEngine = "None";
             PluginPromoBar.Visibility = Visibility.Collapsed;
+            FilterChipsRow.Visibility = Visibility.Visible;
+            CountBadgeText.Text = _itemsCache.Count.ToString();
 
             IEnumerable<FileEntry> source = _itemsCache;
             var cutoff30 = DateTime.Now.AddDays(-30);
@@ -1907,6 +1922,7 @@ public partial class DeskBoxWindow : Window
         _lastDiskSearchHits = new();
         _lastDiskEngine = "None";
         PluginPromoBar.Visibility = Visibility.Collapsed;
+        FilterChipsRow.Visibility = Visibility.Collapsed;
 
         RenderThreeTierResults(searchingDisk: SystemSearchService.MeetsFullDiskThreshold(q), preservePath: null);
 
@@ -1952,6 +1968,7 @@ public partial class DeskBoxWindow : Window
                         IsDirectory = h.IsDirectory,
                         ModifiedTime = h.ModifiedTime,
                         CreatedTime = h.ModifiedTime,
+                        SizeBytes = h.SizeBytes,
                         SourceTag = isEv ? "全盘" : "索引",
                         Icon = IconHelper.GetIcon(h.FullPath, h.IsDirectory, 24)
                     });
@@ -2007,6 +2024,7 @@ public partial class DeskBoxWindow : Window
         Append(_lastDiskSearchHits);
 
         FileListBox.ItemsSource = combined;
+        CountBadgeText.Text = combined.Count.ToString();
 
         if (!string.IsNullOrWhiteSpace(preservePath))
         {
@@ -2039,6 +2057,8 @@ public partial class DeskBoxWindow : Window
         if (engineUsed != "WindowsIndex" || evProbe == null || !_host.ShouldShowEverythingHint || evProbe.IsRunning)
         {
             PluginPromoBar.Visibility = Visibility.Collapsed;
+            FilterChipsRow.Visibility = Visibility.Visible;
+            CountBadgeText.Text = _itemsCache.Count.ToString();
             return;
         }
 
@@ -2068,6 +2088,8 @@ public partial class DeskBoxWindow : Window
         {
             bool launched = PluginManagerService.LaunchEverythingBackground(_promoEverythingExe);
             PluginPromoBar.Visibility = Visibility.Collapsed;
+            FilterChipsRow.Visibility = Visibility.Visible;
+            CountBadgeText.Text = _itemsCache.Count.ToString();
             FooterHint.Text = launched ? "已后台启动 Everything，稍等 1 秒再搜即享毫秒全盘" : "启动 Everything 失败，请在设置中检查";
             return;
         }
@@ -2081,6 +2103,8 @@ public partial class DeskBoxWindow : Window
         if (ok)
         {
             PluginPromoBar.Visibility = Visibility.Collapsed;
+            FilterChipsRow.Visibility = Visibility.Visible;
+            CountBadgeText.Text = _itemsCache.Count.ToString();
             FooterHint.Text = msg;
         }
     }
@@ -2102,7 +2126,7 @@ public partial class DeskBoxWindow : Window
     private void ClearSearch_Click(object sender, RoutedEventArgs e)
     {
         SearchBox.Clear();
-        SearchBox.Focus();
+        Keyboard.ClearFocus();
     }
 
     // === File Operations & Multi-Select Drag-Out ===

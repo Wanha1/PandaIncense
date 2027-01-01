@@ -30,8 +30,14 @@ public partial class QuickPreviewWindow : Window
         { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ico" };
 
     private static readonly HashSet<string> TextExts = new(StringComparer.OrdinalIgnoreCase)
-        { ".txt", ".json", ".xml", ".yaml", ".yml", ".csv", ".log", ".ini", ".cfg",
+        { ".txt", ".json", ".xml", ".yaml", ".yml", ".csv", ".log", ".ini", ".cfg", ".conf", ".toml",
+          ".pem", ".key", ".crt", ".cer", ".pub", ".env", ".gitignore", ".editorconfig", ".reg", ".properties",
+          ".srt", ".vtt", ".lrc", ".diff", ".patch", ".lua", ".cpp", ".c", ".h", ".hpp", ".java", ".kt", ".go",
+          ".rs", ".rb", ".php", ".vue", ".jsx", ".tsx", ".scss", ".less", ".vb", ".vbs",
           ".css", ".js", ".ts", ".cs", ".py", ".ps1", ".bat", ".cmd", ".sql", ".sh", ".bas" };
+
+    private static readonly HashSet<string> BinaryNoPromoExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".exe", ".dll", ".sys", ".msi", ".iso", ".bin", ".dat", ".dmp", ".pdb", ".lnk", ".url" };
 
     private static readonly HashSet<string> RichShellCandidateExts = new(StringComparer.OrdinalIgnoreCase)
         { ".pdf", ".docx", ".doc", ".docm", ".rtf", ".xlsx", ".xls", ".xlsm", ".xlsb",
@@ -61,8 +67,11 @@ public partial class QuickPreviewWindow : Window
     private readonly Action<WallpaperEntry>? _onApplyWallpaper;
     private readonly Action<WallpaperEntry>? _onToggleFavorite;
     private readonly Func<Action<string>, Task<(bool Ok, string Message)>>? _onInstallQuickLook;
+    private readonly FileEntry? _fileEntry;
 
     private ShellPreviewHost? _shellHost;
+    private Guid? _shellClsid;
+    private bool _usingBuiltInMode;
     private DispatcherTimer? _mediaTimer;
     private bool _isPlaying;
     private bool _isDraggingSeek;
@@ -77,6 +86,7 @@ public partial class QuickPreviewWindow : Window
     {
         InitializeComponent();
         _filePath = entry.FullPath;
+        _fileEntry = entry;
         _darkTheme = darkTheme;
         _onInstallQuickLook = onInstallQuickLook;
 
@@ -287,46 +297,141 @@ public partial class QuickPreviewWindow : Window
         }
 
         // 6. Native Windows Shell IPreviewHandler first (Word / Excel / PPT / PDF / CAD / Markdown / SVG / HTML)
-        // Gives 100% original layout when Office / PDF / CAD / PowerToys previewers are installed!
+        // Defer mount to Background priority so the preview window pops open instantly (~15ms)!
         var clsid = ShellPreviewHost.FindPreviewHandlerClsid(ext);
         if (clsid.HasValue)
         {
+            _shellClsid = clsid;
+            bool hasFastBuiltIn = ExcelExts.Contains(ext) || WordExts.Contains(ext) || PptExts.Contains(ext) || ext is ".md" or ".html" or ".htm" or ".svg";
+            if (hasFastBuiltIn)
+            {
+                TogglePreviewModeBtn.Visibility = Visibility.Visible;
+                TogglePreviewModeBtn.Content = "⚡ 极速速览";
+            }
+            _usingBuiltInMode = false;
+            MountShellPreviewAsync(entry, ext, clsid.Value, hasFastBuiltIn);
+            return;
+        }
+
+        // 7. Generic plain-text sniffer (covers .pem, .hosts, extensionless configs, unknown text formats <= 512 KB)
+        if (LooksLikePlainTextFile(entry.FullPath))
+        {
+            LoadTextAsync(() => ReadPlainText(entry.FullPath), entry, "文本预览");
+            return;
+        }
+
+        // 8. Zero-dependency built-in fallbacks (for clean PCs without Office / PDF previewers)
+        LoadBuiltInFallback(entry, ext, shellFailed: false);
+    }
+
+    private void HideAllPreviewViews()
+    {
+        ImagePreview.Visibility = Visibility.Collapsed;
+        TextPreview.Visibility = Visibility.Collapsed;
+        ExcelPreviewPanel.Visibility = Visibility.Collapsed;
+        MediaPreviewPanel.Visibility = Visibility.Collapsed;
+        ShellHostContainer.Visibility = Visibility.Collapsed;
+        MetaPreview.Visibility = Visibility.Collapsed;
+        LoadingText.Visibility = Visibility.Collapsed;
+    }
+
+    private void DisposeShellHost()
+    {
+        try
+        {
+            if (_shellHost != null)
+            {
+                ShellHostContainer.Children.Remove(_shellHost);
+                _shellHost.Dispose();
+                _shellHost = null;
+            }
+        }
+        catch { }
+    }
+
+    private void MountShellPreviewAsync(FileEntry entry, string ext, Guid clsid, bool hasFastBuiltIn)
+    {
+        HideAllPreviewViews();
+        DisposeShellHost();
+        LoadingText.Text = hasFastBuiltIn
+            ? "正在加载原版排版预览（可点右上角「⚡ 极速速览」瞬间查看）..."
+            : "正在加载原版排版预览...";
+        LoadingText.Visibility = Visibility.Visible;
+        FooterPath.Text = $"系统原版预览  ·  {entry.FullPath}   ·   空格 / Esc 关闭 · Enter 打开";
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (_isClosed || _usingBuiltInMode) return;
             try
             {
-                FooterPath.Text = $"系统原版预览  ·  {entry.FullPath}   ·   空格 / Esc 关闭 · Enter 打开";
-                _shellHost = new ShellPreviewHost(entry.FullPath, clsid.Value)
+                var host = new ShellPreviewHost(entry.FullPath, clsid)
                 {
                     OnLoadFailed = () =>
                     {
-                        if (_isClosed) return;
-                        try
-                        {
-                            if (_shellHost != null)
-                            {
-                                ShellHostContainer.Children.Remove(_shellHost);
-                                _shellHost.Dispose();
-                                _shellHost = null;
-                            }
-                        }
-                        catch { }
+                        if (_isClosed || _usingBuiltInMode) return;
+                        DisposeShellHost();
                         ShellHostContainer.Visibility = Visibility.Collapsed;
+                        LoadingText.Visibility = Visibility.Collapsed;
                         LoadBuiltInFallback(entry, ext, shellFailed: true);
                     }
                 };
+                _shellHost = host;
                 ShellHostContainer.Children.Clear();
-                ShellHostContainer.Children.Add(_shellHost);
+                ShellHostContainer.Children.Add(host);
                 ShellHostContainer.Visibility = Visibility.Visible;
-                return;
+                LoadingText.Visibility = Visibility.Collapsed;
             }
             catch
             {
-                _shellHost = null;
-                ShellHostContainer.Visibility = Visibility.Collapsed;
+                DisposeShellHost();
+                LoadingText.Visibility = Visibility.Collapsed;
+                LoadBuiltInFallback(entry, ext, shellFailed: true);
             }
-        }
+        });
+    }
 
-        // 7. Zero-dependency built-in fallbacks (for clean PCs without Office / PDF previewers)
-        LoadBuiltInFallback(entry, ext, shellFailed: false);
+    private void TogglePreviewMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (_fileEntry == null || !_shellClsid.HasValue) return;
+        string ext = (Path.GetExtension(_fileEntry.FullPath) ?? string.Empty).ToLowerInvariant();
+        if (!_usingBuiltInMode)
+        {
+            _usingBuiltInMode = true;
+            DisposeShellHost();
+            HideAllPreviewViews();
+            TogglePreviewModeBtn.Content = "📄 原版排版";
+            LoadBuiltInFallback(_fileEntry, ext, shellFailed: false);
+        }
+        else
+        {
+            _usingBuiltInMode = false;
+            TogglePreviewModeBtn.Content = "⚡ 极速速览";
+            MountShellPreviewAsync(_fileEntry, ext, _shellClsid.Value, hasFastBuiltIn: true);
+        }
+    }
+
+    private static bool LooksLikePlainTextFile(string path)
+    {
+        try
+        {
+            var fi = new FileInfo(path);
+            if (!fi.Exists || fi.Length == 0 || fi.Length > 512 * 1024) return false;
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            int len = (int)Math.Min(fi.Length, 4096);
+            var buf = new byte[len];
+            int read = fs.Read(buf, 0, len);
+            if (read <= 0) return false;
+
+            int suspicious = 0;
+            for (int i = 0; i < read; i++)
+            {
+                byte b = buf[i];
+                if (b == 0) return false;
+                if (b < 0x09 || (b > 0x0D && b < 0x20 && b != 0x1B)) suspicious++;
+            }
+            return (suspicious / (double)read) < 0.05;
+        }
+        catch { return false; }
     }
 
     private void LoadBuiltInFallback(FileEntry entry, string ext, bool shellFailed)
@@ -394,12 +499,15 @@ public partial class QuickPreviewWindow : Window
             return;
         }
 
+        bool shouldOfferQuickLook = !BinaryNoPromoExts.Contains(ext)
+                                    && !PluginManagerService.ProbeQuickLook().IsInstalled
+                                    && (ext is ".pdf" or ".doc" or ".xls" or ".ppt" or ".dwg" or ".psd" or ".7z" or ".rar");
         ShowMetadataFallback(
             entry,
             shellFailed
                 ? "系统预览器加载此文件失败，可按 Enter 用默认程序打开。"
                 : null,
-            offerQuickLook: !PluginManagerService.ProbeQuickLook().IsInstalled);
+            offerQuickLook: shouldOfferQuickLook);
     }
 
     private void LoadTextAsync(Func<string> loader, FileEntry entry, string modeLabel)

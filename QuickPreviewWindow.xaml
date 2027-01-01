@@ -144,6 +144,7 @@
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="WpFavBtn" Visibility="Collapsed" Content="☆ 收藏" Click="WpFavBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.5"/>
                         <Button x:Name="WpApplyBtn" Visibility="Collapsed" Content="设为桌面壁纸 (Enter)" Click="WpApplyBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewPrimaryBtn}"/>
+                        <Button x:Name="TogglePreviewModeBtn" Visibility="Collapsed" Content="⚡ 极速速览" Click="TogglePreviewMode_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.2" ToolTip="在「系统原版排版」与「内置毫秒速览」间一键切换"/>
                         <Button x:Name="RevealBtn" Content="打开文件位置" Click="RevealBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.2"/>
                         <Button x:Name="FileOpenBtn" Content="默认程序打开 (Enter)" Click="OpenBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewPrimaryBtn}"/>
                         <Button Content="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Click="CloseBtn_Click" Style="{StaticResource PreviewCloseBtn}"/>

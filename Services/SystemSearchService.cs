@@ -12,7 +12,8 @@ public sealed record SystemSearchHit(
     string DirectoryPath,
     bool IsDirectory,
     DateTime ModifiedTime,
-    string EngineTag);
+    string EngineTag,
+    long SizeBytes = 0);
 
 public sealed record SystemSearchResponse(
     List<SystemSearchHit> Hits,
@@ -420,13 +421,26 @@ public static class SystemSearchService
 
             bool isDir = (flags & EVERYTHING_IPC_FOLDER) != 0;
             DateTime modTime = DateTime.MinValue;
+            long sizeBytes = 0;
             try
             {
-                modTime = isDir ? Directory.GetLastWriteTime(fullPath) : File.GetLastWriteTime(fullPath);
+                if (isDir)
+                {
+                    modTime = Directory.GetLastWriteTime(fullPath);
+                }
+                else
+                {
+                    var fi = new FileInfo(fullPath);
+                    if (fi.Exists)
+                    {
+                        modTime = fi.LastWriteTime;
+                        sizeBytes = fi.Length;
+                    }
+                }
             }
             catch { }
 
-            hits.Add(new SystemSearchHit(name, fullPath, dir, isDir, modTime, "Everything"));
+            hits.Add(new SystemSearchHit(name, fullPath, dir, isDir, modTime, "Everything", sizeBytes));
         }
     }
 
@@ -481,7 +495,7 @@ public static class SystemSearchService
             }
 
             int fetchTop = maxResults + 15;
-            string sql = $"SELECT TOP {fetchTop} System.ItemNameDisplay, System.ItemPathDisplay, System.DateModified, System.ItemType " +
+            string sql = $"SELECT TOP {fetchTop} System.ItemNameDisplay, System.ItemUrl, System.ItemPathDisplay, System.Size, System.DateModified, System.ItemType " +
                          $"FROM SystemIndex WHERE {string.Join(" AND ", clauses)} ORDER BY System.DateModified DESC";
 
             rs = InvokeMethod(conn, "Execute", sql);
@@ -497,7 +511,10 @@ public static class SystemSearchService
                 if (fields == null) break;
 
                 string? name = ReadFieldString(fields, "System.ItemNameDisplay");
-                string? fullPath = ReadFieldString(fields, "System.ItemPathDisplay");
+                string? itemUrl = ReadFieldString(fields, "System.ItemUrl");
+                string? displayPath = ReadFieldString(fields, "System.ItemPathDisplay");
+                string fullPath = NormalizeSystemIndexPath(itemUrl, displayPath);
+                long sizeBytes = ReadFieldLong(fields, "System.Size");
                 DateTime modTime = ReadFieldDateTime(fields, "System.DateModified");
                 if (modTime > DateTime.MinValue)
                 {
@@ -515,9 +532,13 @@ public static class SystemSearchService
                         break;
                     }
                     bool isDir = string.Equals(itemType, "Directory", StringComparison.OrdinalIgnoreCase);
+                    if (!isDir && sizeBytes <= 0)
+                    {
+                        try { var fi = new FileInfo(fullPath); if (fi.Exists) sizeBytes = fi.Length; } catch { }
+                    }
                     string displayName = !string.IsNullOrWhiteSpace(name) ? name : Path.GetFileName(fullPath);
                     string dir = Path.GetDirectoryName(fullPath) ?? string.Empty;
-                    hits.Add(new SystemSearchHit(displayName, fullPath, dir, isDir, modTime, "WindowsIndex"));
+                    hits.Add(new SystemSearchHit(displayName, fullPath, dir, isDir, modTime, "WindowsIndex", sizeBytes));
                 }
 
                 InvokeMethod(rs, "MoveNext");
@@ -574,6 +595,40 @@ public static class SystemSearchService
     {
         var val = ReadFieldValue(fields, fieldName);
         return val is DBNull or null ? null : Convert.ToString(val);
+    }
+
+    private static string NormalizeSystemIndexPath(string? itemUrl, string? displayPath)
+    {
+        if (!string.IsNullOrWhiteSpace(itemUrl))
+        {
+            string raw = itemUrl.Trim();
+            if (raw.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                string body = raw[5..];
+                if (body.StartsWith("//", StringComparison.Ordinal) && !body.StartsWith("///", StringComparison.Ordinal))
+                {
+                    // UNC path: file://server/share/...
+                    return body.Replace('/', '\\');
+                }
+                body = body.TrimStart('/');
+                try { body = Uri.UnescapeDataString(body); } catch { }
+                return body.Replace('/', '\\');
+            }
+        }
+        return displayPath?.Trim() ?? string.Empty;
+    }
+
+    private static long ReadFieldLong(object fields, string fieldName)
+    {
+        var val = ReadFieldValue(fields, fieldName);
+        if (val is long l) return l;
+        if (val is int i) return i;
+        if (val is ulong ul) return (long)Math.Min(ul, (ulong)long.MaxValue);
+        if (val is uint ui) return ui;
+        if (val is decimal dec) return (long)Math.Max(0, dec);
+        if (val is double d && d >= 0) return (long)d;
+        if (val != null && val is not DBNull && long.TryParse(Convert.ToString(val), out var parsed) && parsed >= 0) return parsed;
+        return 0;
     }
 
     private static DateTime ReadFieldDateTime(object fields, string fieldName)
