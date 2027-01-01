@@ -1195,19 +1195,24 @@ public static class DocumentPreviewParser
         }
         catch (DecoderFallbackException)
         {
-            try
-            {
-                int charLen = MultiByteToWideChar(CP_ACP, 0, buf, count, null, 0);
-                if (charLen > 0)
-                {
-                    var chars = new char[charLen];
-                    MultiByteToWideChar(CP_ACP, 0, buf, count, chars, charLen);
-                    return new string(chars);
-                }
-            }
-            catch { }
-            return Encoding.UTF8.GetString(buf, 0, count);
+            return TryDecodeCodePage(buf, count, 936, 0x00000008)
+                ?? TryDecodeCodePage(buf, count, 54936, 0x00000008)
+                ?? TryDecodeCodePage(buf, count, CP_ACP, 0)
+                ?? Encoding.UTF8.GetString(buf, 0, count);
         }
+    }
+
+    private static string? TryDecodeCodePage(byte[] buf, int count, uint codePage, uint flags)
+    {
+        try
+        {
+            int charLen = MultiByteToWideChar(codePage, flags, buf, count, null, 0);
+            if (charLen <= 0) return null;
+            var chars = new char[charLen];
+            int written = MultiByteToWideChar(codePage, flags, buf, count, chars, charLen);
+            return written > 0 ? new string(chars, 0, written) : null;
+        }
+        catch { return null; }
     }
 
     public static ExcelWorkbookPreview ParseCsvAsExcelWorkbook(string path, int maxRows = 300, int maxCols = 40)

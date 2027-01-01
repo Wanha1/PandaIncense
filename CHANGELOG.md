@@ -12,7 +12,7 @@
 - **恢复 Word / Excel 真秒开与零闪烁**：默认启用极速内置引擎（`xlsx` 从 `1,038ms` 降至 **`47ms`**，`docx` 从 `155ms` 降至 **`82ms`**），右上角可一键切「原版排版」并持久化记忆；新增 **120ms 延迟加载指示器**与小图/短文同步快路径，快文件零闪烁直接弹出。
 - **Windows 全盘搜索最高 292× 提速**：改为 `CONTAINS` 倒排全文索引优先 + `CommandTimeout=2s` + 有界 `LIKE` 兜底（实测 `'2027'` 从 `14,625ms` 降至 **`50ms`**，`'西河'` 从 `672ms` 降至 **`11ms`**）。
 - **全局搜索热唤起提速**：`QuickSearchWindow.ShowAndFocus()` 去重刷新与定位调用，从 `72.5ms` 降至 **`27.8ms`**（含渲染 `31.2ms`）。
-- **脏文件友好兜底 & 并发稳定性**：识别加密 OLE2（`OLE2_ENCRYPTED`）提示密码保护、识别 ERP HTML 伪装 `.xls/.xlsx` 直渲美观表格（防下载弹窗）、友好提示 0 字节空文件；修复 `IconHelper` 高并发 Shell COM 竞态与误缓存 `null` 问题；`ShellPreviewHost` 延后 `SW_SHOW` 防止空白 Win32 句柄遮挡加载层；支持 `v3.14.0-rc1` 自动检测升级至未来 `v3.14.0` 正式版。
+- **脏文件友好兜底 & 并发/跨语言稳定性**：识别加密 OLE2（`OLE2_ENCRYPTED`）提示密码保护、识别 ERP HTML 伪装 `.xls/.xlsx` 直渲美观表格（防下载弹窗）、友好提示 0 字节空文件；修复 `IconHelper` 高并发 Shell COM 竞态与误缓存 `null` 问题；修复英文/海外版 Windows 下 GBK 编码 `.csv`/`.txt` 乱码（显式尝试 `936`/`54936` 再回退 `CP_ACP`，零额外依赖）；`ShellPreviewHost` 延后 `SW_SHOW` 防止空白 Win32 句柄遮挡加载层；支持 `v3.14.0-rc1` 自动检测升级至未来 `v3.14.0` 正式版。
 - **商业级自动化测试门禁**：新增 `DeskWorkbench.Tests`（**37/37 全绿**：31 项 CI 无头门禁 + 6 项 `FlaUI.UIA3` / 动画 / Z-Order / 主题边界 / 40 轮压测），`.github/workflows/release.yml` 强制门禁且对含 `-` 的 tag 自动标记 `--prerelease`。
 
 ## v3.13.0 — 丝滑手感与防卡顿死机根治 · GitHub 门面焕新 (2027-01-02)
