@@ -152,7 +152,8 @@
                         </StackPanel>
                         <Button x:Name="WpFavBtn" Visibility="Collapsed" Content="☆ 收藏" Click="WpFavBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.5"/>
                         <Button x:Name="WpApplyBtn" Visibility="Collapsed" Content="设为桌面壁纸 (Enter)" Click="WpApplyBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewPrimaryBtn}"/>
-                        <Button x:Name="TogglePreviewModeBtn" Visibility="Collapsed" Content="📄 原版排版" Click="TogglePreviewMode_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.2" ToolTip="在「内置 40ms 秒开速览」与「微软原版排版」间一键切换"/>
+                        <Button x:Name="OpenInOfficeCopyBtn" Visibility="Collapsed" Content="用 Office 副本打开" Click="OpenInOfficeCopyBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.2" ToolTip="将此 WPS OpenXML 文件另存临时标准副本并用默认 Office 打开，不修改原文件"/>
+                        <Button x:Name="TogglePreviewModeBtn" Visibility="Collapsed" Content="📄 原版排版" Click="TogglePreviewMode_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.2" ToolTip="在「原版排版」与「⚡ 内置极速速览」间一键切换"/>
                         <Button x:Name="RevealBtn" Content="打开文件位置" Click="RevealBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.2"/>
                         <Button x:Name="FileOpenBtn" Content="默认程序打开 (Enter)" Click="OpenBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewPrimaryBtn}"/>
                         <Button Content="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Click="CloseBtn_Click" Style="{StaticResource PreviewCloseBtn}"/>
@@ -252,19 +253,43 @@
                         <!-- 5. Windows Native Shell IPreviewHandler Host (PDF etc.) -->
                         <Grid x:Name="ShellHostContainer" Visibility="Collapsed"/>
 
-                        <!-- 6. Loading indicator -->
-                        <TextBlock x:Name="LoadingText" Visibility="Collapsed" Text="正在极速解析预览..."
-                                   FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <!-- 6. Sleek Google/Fluent-style shimmer loading indicator (0% CPU when hidden) -->
+                        <StackPanel x:Name="LoadingOverlay" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <Image x:Name="LoadingIcon" Width="44" Height="44" Margin="0,0,0,12" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="LoadingTitle" Text="正在加载原版排版..." FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" TextAlignment="Center"/>
+                            <TextBlock x:Name="LoadingSubtitle" Text="系统原版组件渲染中，请稍候" FontSize="11.2"
+                                       Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,4,0,14"/>
+                            <Border Width="220" Height="4" CornerRadius="2" Background="{DynamicResource SubtleBgBrush}" ClipToBounds="True" HorizontalAlignment="Center">
+                                <Border x:Name="LoadingShimmerBar" Width="88" Height="4" CornerRadius="2" HorizontalAlignment="Left">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                            <GradientStop Color="#0022D3EE" Offset="0"/>
+                                            <GradientStop Color="#FF22D3EE" Offset="0.38"/>
+                                            <GradientStop Color="#FFF5C451" Offset="0.72"/>
+                                            <GradientStop Color="#00F5C451" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                    <Border.RenderTransform>
+                                        <TranslateTransform x:Name="LoadingShimmerTransform" X="-88"/>
+                                    </Border.RenderTransform>
+                                </Border>
+                            </Border>
+                        </StackPanel>
 
-                        <!-- 7. Rich Metadata Fallback Card (with optional QuickLook install button) -->
-                        <StackPanel x:Name="MetaPreview" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="560">
+                        <!-- 7. Rich Metadata Fallback Card (with optional dual plugin recommendation) -->
+                        <StackPanel x:Name="MetaPreview" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="580">
                             <Image x:Name="MetaBigIcon" Width="64" Height="64" Margin="0,0,0,14"/>
                             <TextBlock x:Name="MetaFileName" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,10"/>
                             <TextBlock x:Name="MetaDetails" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextAlignment="Left" TextWrapping="Wrap" LineHeight="22"/>
-                            <Button x:Name="InstallQuickLookBtn" Visibility="Collapsed" Content="⚡ 一键安装 QuickLook 插件（看完整 PDF/CAD/全格式）"
-                                    Style="{StaticResource PreviewPrimaryBtn}" Margin="0,16,0,0" HorizontalAlignment="Center"
-                                    Click="InstallQuickLookBtn_Click"/>
+                            <WrapPanel x:Name="PreviewPluginPromoPanel" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,16,0,0">
+                                <Button x:Name="InstallQuickLookBtn" Content="⚡ 装 QuickLook（轻量统一空格）"
+                                        Style="{StaticResource PreviewPrimaryBtn}" Margin="0,0,8,6"
+                                        Click="InstallQuickLookBtn_Click"/>
+                                <Button x:Name="InstallPowerToysBtn" Content="🪟 装微软 PowerToys（官方补齐 PDF/MD/SVG）"
+                                        Style="{StaticResource PreviewCloseBtn}" Width="Auto" Height="Auto" Padding="11,5" FontSize="11.2" Margin="0,0,0,6"
+                                        Click="InstallPowerToysBtn_Click"/>
+                            </WrapPanel>
                         </StackPanel>
                     </Grid>
                 </Border>

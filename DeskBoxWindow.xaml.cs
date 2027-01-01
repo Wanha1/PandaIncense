@@ -75,6 +75,7 @@ public partial class DeskBoxWindow : Window
     private List<FileEntry> _lastDiskSearchHits = new();
     private string _lastDiskEngine = "None";
     private bool _promoIsLaunchMode;
+    private bool _promoIsOpenWinSettingsMode;
     private string? _promoEverythingExe;
     private bool _isEdgeHidden;
     private bool _blurCurrentlyEnabled = true;
@@ -2107,26 +2108,43 @@ public partial class DeskBoxWindow : Window
         if (engineUsed != "WindowsIndex" || evProbe == null || !_host.ShouldShowEverythingHint || evProbe.IsRunning)
         {
             PluginPromoBar.Visibility = Visibility.Collapsed;
-            FilterChipsRow.Visibility = Visibility.Visible;
-            CountBadgeText.Text = _itemsCache.Count.ToString();
+            PluginPromoAltBtn.Visibility = Visibility.Collapsed;
+            if (!HasActiveSearchQuery)
+            {
+                FilterChipsRow.Visibility = Visibility.Visible;
+                CountBadgeText.Text = _itemsCache.Count.ToString();
+            }
             return;
         }
 
         if (evProbe.IsInstalled && !string.IsNullOrWhiteSpace(evProbe.ExecutablePath))
         {
             _promoIsLaunchMode = true;
+            _promoIsOpenWinSettingsMode = false;
             _promoEverythingExe = evProbe.ExecutablePath;
             PluginPromoText.Text = "检测到已安装 Everything（未启动），开启可毫秒搜全盘";
             PluginPromoActionBtn.Content = "后台启动";
+            PluginPromoAltBtn.Visibility = Visibility.Collapsed;
             PluginPromoDismissBtn.Visibility = Visibility.Collapsed;
             PluginPromoBar.Visibility = Visibility.Visible;
+        }
+        else if (SystemSearchService.IsWindowsEnhancedSearchEnabled())
+        {
+            // User already enabled Windows Enhanced Search — stay completely quiet!
+            PluginPromoBar.Visibility = Visibility.Collapsed;
+            PluginPromoAltBtn.Visibility = Visibility.Collapsed;
         }
         else
         {
             _promoIsLaunchMode = false;
+            _promoIsOpenWinSettingsMode = true;
             _promoEverythingExe = null;
-            PluginPromoText.Text = "免费神器 Everything 可升级毫秒级全盘秒搜 (~1.8 MB)";
-            PluginPromoActionBtn.Content = "一键安装";
+            PluginPromoText.Text = SystemSearchService.HasNonSystemFixedDrives()
+                ? "当前为 Win 经典索引（可能不含 D/E 盘）"
+                : "当前为 Win 经典索引，可升级全盘秒搜";
+            PluginPromoActionBtn.Content = "开启增强索引";
+            PluginPromoAltBtn.Content = "装 Everything";
+            PluginPromoAltBtn.Visibility = Visibility.Visible;
             PluginPromoDismissBtn.Visibility = Visibility.Visible;
             PluginPromoBar.Visibility = Visibility.Visible;
         }
@@ -2134,27 +2152,54 @@ public partial class DeskBoxWindow : Window
 
     private async void PluginPromoActionBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_promoIsOpenWinSettingsMode)
+        {
+            SystemSearchService.OpenWindowsSearchSettings();
+            FooterHint.Text = "已打开系统「搜索 Windows」设置，选择「增强」即可免费索引全盘";
+            return;
+        }
+
         if (_promoIsLaunchMode && !string.IsNullOrWhiteSpace(_promoEverythingExe))
         {
             bool launched = PluginManagerService.LaunchEverythingBackground(_promoEverythingExe);
             PluginPromoBar.Visibility = Visibility.Collapsed;
-            FilterChipsRow.Visibility = Visibility.Visible;
-            CountBadgeText.Text = _itemsCache.Count.ToString();
+            PluginPromoAltBtn.Visibility = Visibility.Collapsed;
+            if (!HasActiveSearchQuery)
+            {
+                FilterChipsRow.Visibility = Visibility.Visible;
+                CountBadgeText.Text = _itemsCache.Count.ToString();
+            }
             FooterHint.Text = launched ? "已后台启动 Everything，稍等 1 秒再搜即享毫秒全盘" : "启动 Everything 失败，请在设置中检查";
             return;
         }
 
+        await InstallEverythingFromPromoBarAsync();
+    }
+
+    private async void PluginPromoAltBtn_Click(object sender, RoutedEventArgs e)
+    {
+        await InstallEverythingFromPromoBarAsync();
+    }
+
+    private async Task InstallEverythingFromPromoBarAsync()
+    {
         PluginPromoActionBtn.IsEnabled = false;
+        PluginPromoAltBtn.IsEnabled = false;
         PluginPromoText.Text = "正在通过官方源安装 Everything 插件...";
         var (ok, msg) = await _host.InstallEverythingPluginPublic(progress =>
             Dispatcher.BeginInvoke(() => PluginPromoText.Text = progress));
         PluginPromoActionBtn.IsEnabled = true;
+        PluginPromoAltBtn.IsEnabled = true;
         PluginPromoText.Text = msg;
         if (ok)
         {
             PluginPromoBar.Visibility = Visibility.Collapsed;
-            FilterChipsRow.Visibility = Visibility.Visible;
-            CountBadgeText.Text = _itemsCache.Count.ToString();
+            PluginPromoAltBtn.Visibility = Visibility.Collapsed;
+            if (!HasActiveSearchQuery)
+            {
+                FilterChipsRow.Visibility = Visibility.Visible;
+                CountBadgeText.Text = _itemsCache.Count.ToString();
+            }
             FooterHint.Text = msg;
         }
     }
@@ -2163,6 +2208,7 @@ public partial class DeskBoxWindow : Window
     {
         _host.DismissEverythingHintPublic();
         PluginPromoBar.Visibility = Visibility.Collapsed;
+        PluginPromoAltBtn.Visibility = Visibility.Collapsed;
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)

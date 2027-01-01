@@ -702,6 +702,9 @@
                             <CheckBox x:Name="QuickSearchHotkeyCheck" Content="启用全局搜索快捷键（Alt + Space，若用 Listary/PowerToys 可关闭）"
                                       Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
                                       Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
+                            <CheckBox x:Name="DoubleCtrlQuickSearchCheck" Content="双击 Ctrl 键呼出全局搜索（兼容 Listary 肌肉记忆，保留 Listary 请勿开启）"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
+                                      Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>
                             <CheckBox x:Name="PreferBuiltInPreviewCheck" Content="空格预览优先使用熊猫内置预览器（不勾选则优先联动 QuickLook）"
                                       Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" Margin="0,0,0,8"
                                       Checked="SettingsCheck_Changed" Unchecked="SettingsCheck_Changed"/>

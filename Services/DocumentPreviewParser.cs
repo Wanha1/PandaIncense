@@ -1,4 +1,7 @@
 using System.Data;
+using System.Diagnostics;
+using System.Formats.Tar;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
@@ -6,16 +9,18 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Xml.Linq;
 using DeskWorkbench.Models;
 
 namespace DeskWorkbench.Services;
 
 public sealed record ExcelSheetPreview(string SheetName, DataTable Table, bool Truncated);
+public sealed record ExcelWorkbookPreview(List<ExcelSheetPreview> Sheets, int ActiveSheetIndex);
 
 /// <summary>
-/// Zero-dependency OpenXML / ZIP / Directory parser for PandaIncense built-in Space preview (v3.9.0).
-/// Uses only .NET built-in ZipArchive + XDocument so single-file EXE stays ~1.3 MB.
+/// Zero-dependency OpenXML / Apple iWork / Archive / Legacy OLE2 / Directory parser for PandaIncense built-in Space preview (v3.11.0).
+/// Uses only .NET 10 built-in libraries + Win11 native bsdtar so single-file EXE stays ~1.4 MB.
 /// </summary>
 public static class DocumentPreviewParser
 {
@@ -24,14 +29,49 @@ public static class DocumentPreviewParser
     private static readonly XNamespace NsWord = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private static readonly XNamespace NsDrawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
-    public static List<ExcelSheetPreview> ParseExcel(string path, int maxSheets = 6, int maxRows = 120, int maxCols = 24)
+    private static readonly HashSet<int> BuiltInDateFmtIds = new()
+    {
+        14, 15, 16, 17, 18, 19, 20, 21, 22,
+        27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+        45, 46, 47,
+        50, 51, 52, 53, 54, 55, 56, 57, 58
+    };
+
+    private static readonly string[] OleNoiseTokens =
+    {
+        "Root Entry", "SummaryInformation", "DocumentSummaryInformation", "CompObj",
+        "WordDocument", "Microsoft", "Kingsoft", "Workbook", "PowerPoint",
+        "Normal.dot", "Times New Roman", "Calibri", "Cambria", "Arial",
+        "MSWordDoc", "ObjectPool", "Data", "1Table", "0Table", "WpsCustomData"
+    };
+
+    public static string DetectFileContainerKind(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Span<byte> buf = stackalloc byte[4];
+            int n = fs.Read(buf);
+            if (n < 4) return "OTHER";
+            if (buf[0] == 0x50 && buf[1] == 0x4B && buf[2] == 0x03 && buf[3] == 0x04) return "ZIP";
+            if (buf[0] == 0xD0 && buf[1] == 0xCF && buf[2] == 0x11 && buf[3] == 0xE0) return "OLE2";
+        }
+        catch { }
+        return "OTHER";
+    }
+
+    public static List<ExcelSheetPreview> ParseExcel(string path, int maxSheets = 8, int maxRows = 120, int maxCols = 24)
+        => ParseExcelWorkbook(path, maxSheets, maxRows, maxCols).Sheets;
+
+    public static ExcelWorkbookPreview ParseExcelWorkbook(string path, int maxSheets = 8, int maxRows = 120, int maxCols = 24)
     {
         var sheets = new List<ExcelSheetPreview>();
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
 
         var sharedStrings = ReadSharedStrings(zip);
-        var targets = ResolveWorkbookSheetTargets(zip, maxSheets);
+        var xfFormats = ReadExcelCellXfFormats(zip);
+        var (targets, activeVisibleIndex) = ResolveWorkbookSheetTargets(zip, maxSheets);
 
         foreach (var (sheetName, entryPath) in targets)
         {
@@ -65,7 +105,7 @@ public static class DocumentPreviewParser
                         continue;
                     }
 
-                    string val = ExtractCellValue(cEl, sharedStrings);
+                    string val = ExtractCellValue(cEl, sharedStrings, xfFormats);
                     if (!string.IsNullOrEmpty(val))
                     {
                         rowDict[colIdx] = val;
@@ -101,7 +141,8 @@ public static class DocumentPreviewParser
             sheets.Add(new ExcelSheetPreview(sheetName, dt, truncated));
         }
 
-        return sheets;
+        int safeActive = sheets.Count == 0 ? 0 : Math.Clamp(activeVisibleIndex, 0, sheets.Count - 1);
+        return new ExcelWorkbookPreview(sheets, safeActive);
     }
 
     private static List<string> ReadSharedStrings(ZipArchive zip)
@@ -128,9 +169,51 @@ public static class DocumentPreviewParser
         return list;
     }
 
-    private static List<(string Name, string EntryPath)> ResolveWorkbookSheetTargets(ZipArchive zip, int maxSheets)
+    private static Dictionary<int, (int NumFmtId, string FormatCode)> ReadExcelCellXfFormats(ZipArchive zip)
+    {
+        var result = new Dictionary<int, (int, string)>();
+        var stylesEntry = zip.GetEntry("xl/styles.xml");
+        if (stylesEntry == null) return result;
+
+        try
+        {
+            using var stream = stylesEntry.Open();
+            var doc = XDocument.Load(stream);
+
+            var customFmts = new Dictionary<int, string>();
+            foreach (var nf in doc.Descendants(NsSpreadsheet + "numFmt"))
+            {
+                if (int.TryParse((string?)nf.Attribute("numFmtId"), out int id))
+                {
+                    customFmts[id] = (string?)nf.Attribute("formatCode") ?? string.Empty;
+                }
+            }
+
+            var cellXfs = doc.Descendants(NsSpreadsheet + "cellXfs").FirstOrDefault();
+            if (cellXfs != null)
+            {
+                int idx = 0;
+                foreach (var xf in cellXfs.Elements(NsSpreadsheet + "xf"))
+                {
+                    if (int.TryParse((string?)xf.Attribute("numFmtId"), out int fmtId))
+                    {
+                        customFmts.TryGetValue(fmtId, out var code);
+                        result[idx] = (fmtId, code ?? string.Empty);
+                    }
+                    idx++;
+                }
+            }
+        }
+        catch { }
+
+        return result;
+    }
+
+    private static (List<(string Name, string EntryPath)> Targets, int ActiveVisibleIndex) ResolveWorkbookSheetTargets(ZipArchive zip, int maxSheets)
     {
         var result = new List<(string, string)>();
+        int activeVisibleIndex = 0;
+
         var wbEntry = zip.GetEntry("xl/workbook.xml");
         var relsEntry = zip.GetEntry("xl/_rels/workbook.xml.rels");
         if (wbEntry == null || relsEntry == null)
@@ -139,7 +222,7 @@ public static class DocumentPreviewParser
             {
                 result.Add((Path.GetFileNameWithoutExtension(e.FullName), e.FullName));
             }
-            return result;
+            return (result, 0);
         }
 
         var relMap = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -161,21 +244,73 @@ public static class DocumentPreviewParser
         using (var ws = wbEntry.Open())
         {
             var wDoc = XDocument.Load(ws);
-            foreach (var sEl in wDoc.Descendants(NsSpreadsheet + "sheet"))
+            int rawActiveTab = 0;
+            var wbView = wDoc.Descendants(NsSpreadsheet + "workbookView").FirstOrDefault();
+            if (wbView != null && int.TryParse((string?)wbView.Attribute("activeTab"), out int parsedActive) && parsedActive >= 0)
             {
-                if (result.Count >= maxSheets) break;
-                string name = (string?)sEl.Attribute("name") ?? $"Sheet{result.Count + 1}";
+                rawActiveTab = parsedActive;
+            }
+
+            var allSheets = wDoc.Descendants(NsSpreadsheet + "sheet").ToList();
+            var visibleAll = new List<(int RawIdx, string Name, string Target)>();
+            for (int i = 0; i < allSheets.Count; i++)
+            {
+                var sEl = allSheets[i];
+                string state = ((string?)sEl.Attribute("state") ?? "visible").ToLowerInvariant();
+                if (state is "hidden" or "veryhidden") continue;
+
+                string name = (string?)sEl.Attribute("name") ?? $"Sheet{i + 1}";
                 string? rId = (string?)sEl.Attribute(NsRel + "id");
                 if (!string.IsNullOrEmpty(rId) && relMap.TryGetValue(rId, out var target))
                 {
-                    result.Add((name, target));
+                    visibleAll.Add((i, name, target));
                 }
             }
+
+            // Fallback if every sheet happened to be marked hidden
+            if (visibleAll.Count == 0)
+            {
+                for (int i = 0; i < allSheets.Count; i++)
+                {
+                    var sEl = allSheets[i];
+                    string name = (string?)sEl.Attribute("name") ?? $"Sheet{i + 1}";
+                    string? rId = (string?)sEl.Attribute(NsRel + "id");
+                    if (!string.IsNullOrEmpty(rId) && relMap.TryGetValue(rId, out var target))
+                    {
+                        visibleAll.Add((i, name, target));
+                    }
+                }
+            }
+
+            int desiredVisIdx = visibleAll.FindIndex(v => v.RawIdx == rawActiveTab);
+            if (desiredVisIdx < 0) desiredVisIdx = 0;
+
+            // Ensure the user's saved activeTab is included even if it sits beyond maxSheets
+            if (visibleAll.Count <= maxSheets)
+            {
+                result.AddRange(visibleAll.Select(v => (v.Name, v.Target)));
+                activeVisibleIndex = desiredVisIdx;
+            }
+            else if (desiredVisIdx < maxSheets)
+            {
+                result.AddRange(visibleAll.Take(maxSheets).Select(v => (v.Name, v.Target)));
+                activeVisibleIndex = desiredVisIdx;
+            }
+            else
+            {
+                result.AddRange(visibleAll.Take(maxSheets - 1).Select(v => (v.Name, v.Target)));
+                var activeItem = visibleAll[desiredVisIdx];
+                result.Add((activeItem.Name, activeItem.Target));
+                activeVisibleIndex = result.Count - 1;
+            }
         }
-        return result;
+        return (result, activeVisibleIndex);
     }
 
-    private static string ExtractCellValue(XElement cell, List<string> sharedStrings)
+    private static string ExtractCellValue(
+        XElement cell,
+        List<string> sharedStrings,
+        Dictionary<int, (int NumFmtId, string FormatCode)> xfFormats)
     {
         string type = (string?)cell.Attribute("t") ?? string.Empty;
         if (type == "inlineStr")
@@ -192,13 +327,60 @@ public static class DocumentPreviewParser
             return sharedStrings[idx];
         if (type == "b")
             return raw == "1" ? "TRUE" : "FALSE";
-        if (double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d))
+
+        if ((type.Length == 0 || type == "n") &&
+            double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double d))
         {
+            if (int.TryParse((string?)cell.Attribute("s"), out int styleIdx) &&
+                xfFormats.TryGetValue(styleIdx, out var fmt))
+            {
+                if (IsDateNumberFormat(fmt.NumFmtId, fmt.FormatCode) && d is >= 1 and <= 2958465)
+                {
+                    try
+                    {
+                        var dt = DateTime.FromOADate(d);
+                        double frac = Math.Abs(d - Math.Truncate(d));
+                        return frac > 0.0005 ? dt.ToString("yyyy-MM-dd HH:mm") : dt.ToString("yyyy-MM-dd");
+                    }
+                    catch { }
+                }
+
+                if (IsPercentNumberFormat(fmt.NumFmtId, fmt.FormatCode))
+                {
+                    return (d * 100.0).ToString("0.##", CultureInfo.InvariantCulture) + "%";
+                }
+
+                if (IsThousandsNumberFormat(fmt.NumFmtId, fmt.FormatCode))
+                {
+                    return d.ToString("#,##0.##", CultureInfo.InvariantCulture);
+                }
+            }
+
             // Tidy floating-point display noise like 123.450000000001
-            return Math.Abs(d - Math.Round(d)) < 1e-10 ? Math.Round(d).ToString("0") : d.ToString("0.####");
+            return Math.Abs(d - Math.Round(d)) < 1e-10
+                ? Math.Round(d).ToString("0", CultureInfo.InvariantCulture)
+                : d.ToString("0.####", CultureInfo.InvariantCulture);
         }
+
         return raw;
     }
+
+    private static bool IsDateNumberFormat(int fmtId, string code)
+    {
+        if (BuiltInDateFmtIds.Contains(fmtId)) return true;
+        if (string.IsNullOrWhiteSpace(code)) return false;
+        // Strip quoted literals and bracketed modifiers like [Red], [$-409]
+        string cleaned = Regex.Replace(code, "\"[^\"]*\"|\\[[^\\]]*\\]|\\\\.", "");
+        cleaned = cleaned.ToLowerInvariant();
+        if (cleaned.Contains('%') || cleaned.Contains('0')) return false;
+        return cleaned.Contains('y') || cleaned.Contains('d') || (cleaned.Contains('m') && cleaned.Contains('h'));
+    }
+
+    private static bool IsPercentNumberFormat(int fmtId, string code)
+        => fmtId is 9 or 10 || (!string.IsNullOrEmpty(code) && code.Contains('%'));
+
+    private static bool IsThousandsNumberFormat(int fmtId, string code)
+        => fmtId is 3 or 4 or 37 or 38 or 39 or 40 || (!string.IsNullOrEmpty(code) && code.Contains("#,##0"));
 
     private static int ParseColumnIndex(string cellRef)
     {
@@ -271,8 +453,8 @@ public static class DocumentPreviewParser
     }
 
     /// <summary>
-    /// Parses a .docx file into a styled WPF FlowDocument with real bordered tables,
-    /// gridSpan column merging, heading emphasis, and dark/light theme colors (~40ms, zero Office cold-start).
+    /// Parses a .docx / OpenXML .wps file into a styled WPF FlowDocument preserving red-header colors,
+    /// run bold/italic/size, paragraph alignment, embedded images, and real bordered tables with shading.
     /// </summary>
     public static FlowDocument BuildWordFlowDocument(string path, bool darkTheme, int maxBlocks = 260)
     {
@@ -280,7 +462,7 @@ public static class DocumentPreviewParser
         {
             FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI"),
             FontSize = 13.0,
-            PagePadding = new Thickness(18, 14, 18, 18),
+            PagePadding = new Thickness(20, 14, 20, 20),
             LineHeight = 22.0,
             ColumnWidth = double.PositiveInfinity
         };
@@ -304,6 +486,9 @@ public static class DocumentPreviewParser
             return doc;
         }
 
+        var relMap = ReadWordRelationships(zip);
+        int embeddedImagesAdded = 0;
+
         using var stream = entry.Open();
         var xDoc = XDocument.Load(stream);
         var body = xDoc.Descendants(NsWord + "body").FirstOrDefault();
@@ -325,38 +510,204 @@ public static class DocumentPreviewParser
 
             if (el.Name == NsWord + "p")
             {
-                string text = string.Concat(el.Descendants(NsWord + "t").Select(t => t.Value)).TrimEnd();
-                if (string.IsNullOrWhiteSpace(text)) continue;
-
-                string? styleVal = (string?)el.Element(NsWord + "pPr")?.Element(NsWord + "pStyle")?.Attribute(NsWord + "val");
-                bool isBoldRun = el.Descendants(NsWord + "rPr").Any(r => r.Element(NsWord + "b") != null)
-                                 && text.Length <= 48;
-                bool isHeading = (!string.IsNullOrEmpty(styleVal) && (styleVal.Contains("Heading", StringComparison.OrdinalIgnoreCase)
-                                                                      || styleVal.Contains("Title", StringComparison.OrdinalIgnoreCase)
-                                                                      || styleVal.Contains("标题", StringComparison.OrdinalIgnoreCase)))
-                                 || isBoldRun;
-
-                var p = new Paragraph(new Run(text))
+                // Extract embedded images inside this paragraph (up to 16 images, max 2 MB each)
+                if (embeddedImagesAdded < 16)
                 {
-                    Margin = isHeading ? new Thickness(0, 10, 0, 4) : new Thickness(0, 1.5, 0, 3),
-                    FontSize = isHeading ? 14.5 : 12.6,
-                    FontWeight = isHeading ? FontWeights.Bold : FontWeights.Normal,
-                    Foreground = isHeading ? headingBrush : textBrush
+                    var rIds = el.Descendants()
+                        .Select(d => d.Name.LocalName switch
+                        {
+                            "blip" => (string?)d.Attribute(NsRel + "embed"),
+                            "imagedata" => (string?)d.Attribute(NsRel + "id"),
+                            _ => null
+                        })
+                        .Where(id => !string.IsNullOrEmpty(id))
+                        .Distinct()
+                        .ToList();
+
+                    foreach (var rId in rIds)
+                    {
+                        if (embeddedImagesAdded >= 16) break;
+                        if (rId != null && relMap.TryGetValue(rId, out var imgPath))
+                        {
+                            var bmp = TryLoadZipImage(zip, imgPath, decodeWidth: 900, maxBytes: 2 * 1024 * 1024);
+                            if (bmp != null)
+                            {
+                                var imgControl = new System.Windows.Controls.Image
+                                {
+                                    Source = bmp,
+                                    MaxHeight = 420,
+                                    Stretch = Stretch.Uniform,
+                                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                                    Margin = new Thickness(0, 6, 0, 8)
+                                };
+                                RenderOptions.SetBitmapScalingMode(imgControl, BitmapScalingMode.HighQuality);
+                                doc.Blocks.Add(new BlockUIContainer(imgControl));
+                                embeddedImagesAdded++;
+                            }
+                        }
+                    }
+                }
+
+                string rawPlain = string.Concat(el.Descendants(NsWord + "t").Select(t => t.Value)).TrimEnd();
+                if (string.IsNullOrWhiteSpace(rawPlain)) continue;
+
+                var pPr = el.Element(NsWord + "pPr");
+                string? styleVal = (string?)pPr?.Element(NsWord + "pStyle")?.Attribute(NsWord + "val");
+                string? jcVal = ((string?)pPr?.Element(NsWord + "jc")?.Attribute(NsWord + "val"))?.ToLowerInvariant();
+                bool isHeadingStyle = !string.IsNullOrEmpty(styleVal) &&
+                    (styleVal.Contains("Heading", StringComparison.OrdinalIgnoreCase)
+                     || styleVal.Contains("Title", StringComparison.OrdinalIgnoreCase)
+                     || styleVal.Contains("标题", StringComparison.OrdinalIgnoreCase));
+
+                var p = new Paragraph
+                {
+                    Margin = isHeadingStyle ? new Thickness(0, 10, 0, 4) : new Thickness(0, 1.5, 0, 3),
+                    TextAlignment = jcVal switch
+                    {
+                        "center" => TextAlignment.Center,
+                        "right" or "end" => TextAlignment.Right,
+                        "both" or "distribute" => TextAlignment.Justify,
+                        _ => TextAlignment.Left
+                    }
                 };
+
+                bool addedAnyRun = false;
+                foreach (var child in el.Descendants(NsWord + "r"))
+                {
+                    string runText = string.Concat(child.Elements(NsWord + "t").Select(t => t.Value));
+                    bool hasBreak = child.Elements(NsWord + "br").Any();
+                    if (runText.Length == 0 && !hasBreak) continue;
+
+                    var rPr = child.Element(NsWord + "rPr");
+                    bool isBold = isHeadingStyle || (rPr?.Element(NsWord + "b") != null &&
+                        !string.Equals((string?)rPr.Element(NsWord + "b")?.Attribute(NsWord + "val"), "0", StringComparison.Ordinal));
+                    bool isItalic = rPr?.Element(NsWord + "i") != null &&
+                        !string.Equals((string?)rPr.Element(NsWord + "i")?.Attribute(NsWord + "val"), "0", StringComparison.Ordinal);
+
+                    double fontSize = isHeadingStyle ? 15.0 : 12.6;
+                    if (int.TryParse((string?)rPr?.Element(NsWord + "sz")?.Attribute(NsWord + "val"), out int halfPts) && halfPts > 0)
+                    {
+                        fontSize = Math.Clamp(halfPts / 2.0, 11.0, 22.0);
+                    }
+
+                    System.Windows.Media.Brush fg = isHeadingStyle ? headingBrush : textBrush;
+                    string? hexColor = (string?)rPr?.Element(NsWord + "color")?.Attribute(NsWord + "val");
+                    if (!string.IsNullOrWhiteSpace(hexColor) && TryResolveVividRunBrush(hexColor, darkTheme, out var customBrush))
+                    {
+                        fg = customBrush;
+                    }
+
+                    if (runText.Length > 0)
+                    {
+                        p.Inlines.Add(new Run(runText)
+                        {
+                            FontWeight = isBold ? FontWeights.Bold : FontWeights.Normal,
+                            FontStyle = isItalic ? FontStyles.Italic : FontStyles.Normal,
+                            FontSize = fontSize,
+                            Foreground = fg
+                        });
+                        addedAnyRun = true;
+                    }
+                    if (hasBreak)
+                    {
+                        p.Inlines.Add(new LineBreak());
+                        addedAnyRun = true;
+                    }
+                }
+
+                if (!addedAnyRun)
+                {
+                    p.Inlines.Add(new Run(rawPlain) { FontSize = isHeadingStyle ? 14.5 : 12.6, Foreground = isHeadingStyle ? headingBrush : textBrush });
+                }
                 doc.Blocks.Add(p);
             }
             else if (el.Name == NsWord + "tbl")
             {
-                var table = BuildWordTable(el, textBrush, borderBrush, headerBgBrush, altRowBgBrush);
+                var table = BuildWordTable(el, textBrush, borderBrush, headerBgBrush, altRowBgBrush, darkTheme);
                 if (table != null) doc.Blocks.Add(table);
             }
         }
 
         if (doc.Blocks.Count == 0)
         {
-            doc.Blocks.Add(new Paragraph(new Run("（文档为空或仅包含图片对象，可点右上角「📄 原版排版」查看）")) { Foreground = mutedBrush });
+            doc.Blocks.Add(new Paragraph(new Run("（文档为空或仅包含矢量图形，可点右上角「📄 原版排版」查看）")) { Foreground = mutedBrush });
         }
         return doc;
+    }
+
+    private static Dictionary<string, string> ReadWordRelationships(ZipArchive zip)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        var relEntry = zip.GetEntry("word/_rels/document.xml.rels");
+        if (relEntry == null) return map;
+
+        try
+        {
+            using var rs = relEntry.Open();
+            var doc = XDocument.Load(rs);
+            foreach (var rel in doc.Descendants().Where(x => x.Name.LocalName == "Relationship"))
+            {
+                string? id = (string?)rel.Attribute("Id");
+                string? target = (string?)rel.Attribute("Target");
+                if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(target)) continue;
+                string normalized = target.TrimStart('/').Replace('\\', '/');
+                if (!normalized.StartsWith("word/", StringComparison.OrdinalIgnoreCase))
+                    normalized = "word/" + normalized;
+                map[id] = normalized;
+            }
+        }
+        catch { }
+        return map;
+    }
+
+    private static BitmapImage? TryLoadZipImage(ZipArchive zip, string entryPath, int decodeWidth, long maxBytes)
+    {
+        try
+        {
+            var entry = zip.Entries.FirstOrDefault(e => string.Equals(e.FullName, entryPath, StringComparison.OrdinalIgnoreCase));
+            if (entry == null || entry.Length <= 0 || entry.Length > maxBytes) return null;
+
+            using var es = entry.Open();
+            using var ms = new MemoryStream();
+            es.CopyTo(ms);
+            ms.Position = 0;
+
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            bmp.DecodePixelWidth = decodeWidth;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch { return null; }
+    }
+
+    private static bool TryResolveVividRunBrush(string hex, bool darkTheme, out System.Windows.Media.Brush brush)
+    {
+        brush = System.Windows.Media.Brushes.Transparent;
+        string clean = hex.Trim().TrimStart('#');
+        if (clean.Length != 6 || string.Equals(clean, "auto", StringComparison.OrdinalIgnoreCase)) return false;
+
+        try
+        {
+            var c = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#" + clean);
+            double luma = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+            // In dark theme, keep vivid colors (red headers, blue links, gold) and skip near-black ink so text stays readable
+            if (darkTheme && luma < 0.22 && Math.Max(c.R, Math.Max(c.G, c.B)) - Math.Min(c.R, Math.Min(c.G, c.B)) < 50)
+                return false;
+            // In light theme, skip pure white ink on light backgrounds
+            if (!darkTheme && luma > 0.90)
+                return false;
+
+            var sb = new SolidColorBrush(c);
+            sb.Freeze();
+            brush = sb;
+            return true;
+        }
+        catch { return false; }
     }
 
     private static Table? BuildWordTable(
@@ -364,7 +715,8 @@ public static class DocumentPreviewParser
         System.Windows.Media.Brush textBrush,
         System.Windows.Media.Brush borderBrush,
         System.Windows.Media.Brush headerBgBrush,
-        System.Windows.Media.Brush altRowBgBrush)
+        System.Windows.Media.Brush altRowBgBrush,
+        bool darkTheme)
     {
         var trList = tblEl.Elements(NsWord + "tr").Take(60).ToList();
         if (trList.Count == 0) return null;
@@ -405,14 +757,32 @@ public static class DocumentPreviewParser
             foreach (var tc in trList[r].Elements(NsWord + "tc"))
             {
                 if (colUsed >= maxCols) break;
+                var tcPr = tc.Element(NsWord + "tcPr");
                 int span = 1;
-                string? gs = (string?)tc.Element(NsWord + "tcPr")?.Element(NsWord + "gridSpan")?.Attribute(NsWord + "val");
+                string? gs = (string?)tcPr?.Element(NsWord + "gridSpan")?.Attribute(NsWord + "val");
                 if (int.TryParse(gs, out int parsedSpan) && parsedSpan > 1) span = Math.Min(parsedSpan, maxCols - colUsed);
 
                 var paraTexts = tc.Elements(NsWord + "p")
                     .Select(p => string.Concat(p.Descendants(NsWord + "t").Select(t => t.Value)).Trim())
                     .Where(s => s.Length > 0);
                 string cellText = string.Join("\n", paraTexts);
+
+                System.Windows.Media.Brush? cellBg = null;
+                string? fillHex = (string?)tcPr?.Element(NsWord + "shd")?.Attribute(NsWord + "fill");
+                if (!string.IsNullOrWhiteSpace(fillHex) &&
+                    !string.Equals(fillHex, "auto", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(fillHex, "FFFFFF", StringComparison.OrdinalIgnoreCase) &&
+                    fillHex.Length == 6)
+                {
+                    try
+                    {
+                        var fc = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#" + fillHex);
+                        var sb = new SolidColorBrush(System.Windows.Media.Color.FromArgb((byte)(darkTheme ? 0x38 : 0x55), fc.R, fc.G, fc.B));
+                        sb.Freeze();
+                        cellBg = sb;
+                    }
+                    catch { }
+                }
 
                 var cell = new TableCell(new Paragraph(new Run(cellText))
                 {
@@ -428,6 +798,7 @@ public static class DocumentPreviewParser
                     BorderThickness = new Thickness(0.5),
                     Padding = new Thickness(6, 4, 6, 4)
                 };
+                if (cellBg != null) cell.Background = cellBg;
                 row.Cells.Add(cell);
                 colUsed += span;
             }
@@ -435,6 +806,31 @@ public static class DocumentPreviewParser
         }
         table.RowGroups.Add(rg);
         return table;
+    }
+
+    public static BitmapImage? TryExtractAppleIWorkPreviewImage(string path)
+    {
+        string[] candidateNames =
+        {
+            "preview.jpg",
+            "preview-web.jpg",
+            "QuickLook/Preview.jpg",
+            "QuickLook/Thumbnail.jpg",
+            "preview.png"
+        };
+
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
+            foreach (var name in candidateNames)
+            {
+                var bmp = TryLoadZipImage(zip, name, decodeWidth: 1600, maxBytes: 12 * 1024 * 1024);
+                if (bmp != null) return bmp;
+            }
+        }
+        catch { }
+        return null;
     }
 
     public static string ParsePowerPoint(string path, int maxSlides = 40)
@@ -493,6 +889,195 @@ public static class DocumentPreviewParser
             sb.AppendLine($"\n... 其余 {all.Count - maxEntries} 项已省略");
         }
         return sb.ToString();
+    }
+
+    public static string ParseArchiveGeneric(string path, int maxEntries = 250)
+    {
+        string ext = (Path.GetExtension(path) ?? string.Empty).ToLowerInvariant();
+        if (ext == ".zip") return ParseZipArchive(path, maxEntries);
+
+        // 1. .NET 10 built-in TarReader for .tar / .tgz / .tar.gz
+        if (ext is ".tar" or ".tgz" || path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using Stream stream = ext == ".tar" ? fs : new GZipStream(fs, CompressionMode.Decompress);
+                using var reader = new TarReader(stream);
+
+                var lines = new List<string>();
+                int count = 0;
+                long totalBytes = 0;
+                while (reader.GetNextEntry() is { } entry)
+                {
+                    count++;
+                    bool isDir = entry.EntryType == TarEntryType.Directory;
+                    if (!isDir) totalBytes += Math.Max(0, entry.Length);
+                    if (lines.Count < maxEntries)
+                    {
+                        string tag = isDir ? "[目录]" : $"{FileEntry.FormatFileSize(entry.Length),9}";
+                        lines.Add($"{tag}  {entry.ModificationTime:yyyy-MM-dd HH:mm}  {entry.Name}");
+                    }
+                }
+
+                var sb = new StringBuilder();
+                sb.AppendLine($"归档包共 {count} 项  ·  解压总大小约 {FileEntry.FormatFileSize(totalBytes)}");
+                sb.AppendLine(new string('─', 64));
+                foreach (var l in lines) sb.AppendLine(l);
+                if (count > maxEntries) sb.AppendLine($"\n... 其余 {count - maxEntries} 项已省略");
+                return sb.ToString();
+            }
+            catch { }
+        }
+
+        // 2. Windows 11 built-in bsdtar (supports .7z, .rar, .iso, .cab, .bz2, .xz, .zst)
+        string sysTar = Path.Combine(Environment.SystemDirectory, "tar.exe");
+        if (File.Exists(sysTar))
+        {
+            var (ok, output) = RunExternalArchiveList(sysTar, $"-tvf \"{path}\"", timeoutMs: 4500);
+            if (ok && !string.IsNullOrWhiteSpace(output))
+            {
+                return FormatExternalListing("系统内置 libarchive 目录", output, maxEntries);
+            }
+        }
+
+        // 3. Optional local 7-Zip / WinRAR fallback (for encrypted or legacy RAR5 on older Win10)
+        string sevenZip = @"C:\Program Files\7-Zip\7z.exe";
+        if (File.Exists(sevenZip))
+        {
+            var (ok, output) = RunExternalArchiveList(sevenZip, $"l \"{path}\"", timeoutMs: 4500);
+            if (ok && !string.IsNullOrWhiteSpace(output))
+                return FormatExternalListing("7-Zip 目录", output, maxEntries);
+        }
+
+        string unrar = @"C:\Program Files\WinRAR\UnRAR.exe";
+        if (File.Exists(unrar))
+        {
+            var (ok, output) = RunExternalArchiveList(unrar, $"lb \"{path}\"", timeoutMs: 4500);
+            if (ok && !string.IsNullOrWhiteSpace(output))
+                return FormatExternalListing("WinRAR 目录", output, maxEntries);
+        }
+
+        throw new NotSupportedException("无法读取此压缩包目录（可能已加密、格式损坏或系统版本较老）");
+    }
+
+    private static (bool Ok, string Output) RunExternalArchiveList(string exe, string args, int timeoutMs)
+    {
+        try
+        {
+            using var p = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = exe,
+                    Arguments = args,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8
+                }
+            };
+            p.Start();
+            var outTask = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(timeoutMs))
+            {
+                try { p.Kill(); } catch { }
+                return (false, string.Empty);
+            }
+            string stdout = outTask.GetAwaiter().GetResult();
+            return (p.ExitCode == 0, stdout);
+        }
+        catch { return (false, string.Empty); }
+    }
+
+    private static string FormatExternalListing(string label, string rawOutput, int maxEntries)
+    {
+        var lines = rawOutput
+            .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.TrimEnd())
+            .Where(l => l.Length > 0)
+            .ToList();
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"{label}（共 {lines.Count} 行）");
+        sb.AppendLine(new string('─', 64));
+        foreach (var l in lines.Take(maxEntries)) sb.AppendLine(l);
+        if (lines.Count > maxEntries) sb.AppendLine($"\n... 其余 {lines.Count - maxEntries} 行已省略");
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Safely extracts readable UTF-16LE Chinese/text paragraphs from proprietary binary OLE2 files
+    /// (.wps / .et / .dps / .doc / .xls / .ppt) when no native previewer is available.
+    /// </summary>
+    public static string ExtractLegacyBinaryPreviewText(string path, int maxChars = 12000)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        int toRead = (int)Math.Min(fs.Length, 512 * 1024);
+        var buf = new byte[toRead];
+        int read = fs.Read(buf, 0, toRead);
+        if (read < 16) return string.Empty;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var sb = new StringBuilder();
+
+        void CollectFromOffset(int startByte)
+        {
+            var cur = new StringBuilder();
+            void FlushRun()
+            {
+                if (cur.Length >= 4)
+                {
+                    string s = cur.ToString().Trim();
+                    int cjkCount = s.Count(ch => ch is >= '\u4E00' and <= '\u9FFF');
+                    bool hasReadableSentence = cjkCount >= 2 || (s.Length >= 10 && s.All(ch => ch < 128 && (char.IsLetterOrDigit(ch) || char.IsPunctuation(ch) || ch == ' ')));
+                    if (hasReadableSentence && !IsOleNoise(s) && seen.Add(s))
+                    {
+                        sb.AppendLine(s);
+                    }
+                }
+                cur.Clear();
+            }
+
+            for (int i = startByte; i + 1 < read && sb.Length < maxChars; i += 2)
+            {
+                char ch = (char)(buf[i] | (buf[i + 1] << 8));
+                bool printable = ch is >= '\u4E00' and <= '\u9FFF'
+                                 || ch is >= '\u3000' and <= '\u303F'
+                                 || ch is >= '\uFF00' and <= '\uFFEF'
+                                 || ch is >= ' ' and <= '~'
+                                 || ch is '\t';
+                if (printable)
+                {
+                    cur.Append(ch);
+                }
+                else
+                {
+                    FlushRun();
+                }
+            }
+            FlushRun();
+        }
+
+        CollectFromOffset(0);
+        if (sb.Length < 40) CollectFromOffset(1);
+
+        if (sb.Length < 12) return string.Empty;
+
+        return "【二进制文档应急正文速览】\n" +
+               "（未检测到系统原版预览器，以下为安全提取的可读文本；按 Enter 用默认软件打开）\n" +
+               new string('─', 64) + "\n" +
+               sb.ToString();
+    }
+
+    private static bool IsOleNoise(string s)
+    {
+        foreach (var tok in OleNoiseTokens)
+        {
+            if (s.Contains(tok, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 
     public static string ParseDirectory(string path, int maxEntries = 100)

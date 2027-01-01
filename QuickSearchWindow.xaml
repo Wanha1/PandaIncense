@@ -142,6 +142,7 @@
                          ItemContainerStyle="{StaticResource SearchResultItemStyle}"
                          MouseDoubleClick="ResultsListBox_MouseDoubleClick"
                          PreviewMouseLeftButtonDown="ResultsListBox_PreviewMouseLeftButtonDown"
+                         PreviewMouseRightButtonUp="ResultsListBox_PreviewMouseRightButtonUp"
                          PreviewMouseMove="ResultsListBox_PreviewMouseMove">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
@@ -190,7 +191,7 @@
 
                 <!-- Footer Hints -->
                 <Border Grid.Row="3" BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="2,6,2,0">
-                    <TextBlock Text="↑↓ 选择 · Enter 打开 · Alt+Enter 打开文件位置 · Alt+P / F3 预览 · Ctrl+C 复制 · 可拖发企微/微信 · Tab 切范围 · Esc 关闭"
+                    <TextBlock Text="↑↓ 选择 · Enter 打开 · 选中按 Space 预览 / 双击定位 · → / 右键 更多动作 · =算式 速算 · Tab 切范围"
                                FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
                 </Border>
             </Grid>

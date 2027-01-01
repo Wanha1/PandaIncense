@@ -72,6 +72,8 @@ public class WorkbenchConfig
 
     // v3.8.0 免费全盘搜索快捷键开关（方便 Listary/PowerToys 付费用户关闭防冲突）
     public bool EnableQuickSearchHotkey { get; set; } = true;
+    // v3.11.0 双击 Ctrl 键呼出全局搜索（兼容 Listary 习惯，默认关闭防冲突）
+    public bool EnableDoubleCtrlQuickSearch { get; set; } = false;
 
     // v3.8.1 浮动弹窗（融合壁纸中心 / 设置）自定义记忆尺寸
     public double? FloatingDrawerWidth { get; set; }

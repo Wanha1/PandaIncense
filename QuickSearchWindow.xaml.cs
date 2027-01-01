@@ -1,7 +1,10 @@
 using System.Collections.Specialized;
+using System.Data;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -39,15 +42,18 @@ public partial class QuickSearchWindow : Window
 
     private readonly List<QuickSearchResultItem> _corpus;
     private readonly bool _darkTheme;
-    private readonly Action<FileEntry> _onPreviewFile;
+    private readonly Action<FileEntry, IReadOnlyList<FileEntry>, int, Action<FileEntry>, Action, Action> _onPreviewFile;
     private readonly Action<FileEntry> _onOpenFile;
     private readonly Action<AppShortcutEntry> _onLaunchApp;
+    private readonly Action<FileEntry>? _onRecycleFile;
 
     private string _activeScope = "ALL";
     private System.Windows.Point _dragStartPoint;
     private QuickSearchResultItem? _dragSourceItem;
     private bool _isDraggingOut;
     private bool _isClosing;
+    private bool _isPreviewOpen;
+    private bool _isContextMenuOpen;
 
     private CancellationTokenSource? _diskSearchCts;
     private int _diskSearchSeq;
@@ -58,13 +64,16 @@ public partial class QuickSearchWindow : Window
     private readonly SolidColorBrush _diskEvFg;
     private readonly SolidColorBrush _diskWinBg;
     private readonly SolidColorBrush _diskWinFg;
+    private readonly SolidColorBrush _calcBg;
+    private readonly SolidColorBrush _calcFg;
 
     public QuickSearchWindow(
         List<QuickSearchResultItem> corpus,
         bool darkTheme,
-        Action<FileEntry> onPreviewFile,
+        Action<FileEntry, IReadOnlyList<FileEntry>, int, Action<FileEntry>, Action, Action> onPreviewFile,
         Action<FileEntry> onOpenFile,
-        Action<AppShortcutEntry> onLaunchApp)
+        Action<AppShortcutEntry> onLaunchApp,
+        Action<FileEntry>? onRecycleFile = null)
     {
         InitializeComponent();
         _corpus = corpus;
@@ -72,6 +81,7 @@ public partial class QuickSearchWindow : Window
         _onPreviewFile = onPreviewFile;
         _onOpenFile = onOpenFile;
         _onLaunchApp = onLaunchApp;
+        _onRecycleFile = onRecycleFile;
 
         static SolidColorBrush FreezeHex(string hex)
         {
@@ -83,6 +93,8 @@ public partial class QuickSearchWindow : Window
         _diskEvFg = FreezeHex(darkTheme ? "#FCD34D" : "#B45309");
         _diskWinBg = FreezeHex(darkTheme ? "#338B5CF6" : "#1F7C3AED");
         _diskWinFg = FreezeHex(darkTheme ? "#C4B5FD" : "#6D28D9");
+        _calcBg = FreezeHex(darkTheme ? "#3310B981" : "#1F059669");
+        _calcFg = FreezeHex(darkTheme ? "#6EE7B7" : "#047857");
 
         PositionOnCursorMonitor();
     }
@@ -153,7 +165,7 @@ public partial class QuickSearchWindow : Window
 
     private void Window_Deactivated(object? sender, EventArgs e)
     {
-        if (!_isDraggingOut && !_isClosing)
+        if (!_isDraggingOut && !_isClosing && !_isPreviewOpen && !_isContextMenuOpen)
         {
             SafeClose();
         }
@@ -282,7 +294,13 @@ public partial class QuickSearchWindow : Window
 
         _currentLocalResults = localRanked;
 
-        bool canSearchDisk = (_activeScope is "ALL" or "Disk") && SystemSearchService.MeetsFullDiskThreshold(query);
+        var calcItem = TryEvaluateCalculator(query);
+        if (calcItem != null)
+        {
+            _currentLocalResults.Insert(0, calcItem);
+        }
+
+        bool canSearchDisk = (_activeScope is "ALL" or "Disk") && calcItem == null && SystemSearchService.MeetsFullDiskThreshold(query);
         if (!canSearchDisk)
         {
             CancelDiskSearch();
@@ -434,6 +452,54 @@ public partial class QuickSearchWindow : Window
         return diskAdded;
     }
 
+    private QuickSearchResultItem? TryEvaluateCalculator(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return null;
+        string expr = query.Trim();
+        bool explicitEq = expr.StartsWith('=');
+        if (explicitEq) expr = expr[1..].Trim();
+        if (expr.Length == 0 || expr.Length > 100) return null;
+
+        if (!explicitEq)
+        {
+            if (!Regex.IsMatch(expr, @"^[0-9\.\+\-\*\/\(\)\s%]+$")) return null;
+            if (!expr.Any(c => c is '+' or '-' or '*' or '/')) return null;
+            if (!expr.Any(char.IsDigit)) return null;
+        }
+
+        try
+        {
+            string normalized = expr
+                .Replace('×', '*')
+                .Replace('÷', '/')
+                .Replace("（", "(")
+                .Replace("）", ")");
+            normalized = Regex.Replace(normalized, @"(\d+(?:\.\d+)?)\s*%", "($1/100)");
+
+            object? rawVal = new DataTable().Compute(normalized, null);
+            if (rawVal == null || rawVal is DBNull) return null;
+            double num = Convert.ToDouble(rawVal, CultureInfo.InvariantCulture);
+            if (double.IsNaN(num) || double.IsInfinity(num)) return null;
+
+            string formatted = Math.Abs(num - Math.Round(num)) < 1e-10
+                ? Math.Round(num).ToString("0", CultureInfo.InvariantCulture)
+                : num.ToString("0.######", CultureInfo.InvariantCulture);
+
+            return new QuickSearchResultItem
+            {
+                Key = "calc:" + normalized,
+                Title = formatted,
+                Subtitle = $"{expr}  ·  按 Enter 复制结果",
+                BadgeText = "计算",
+                BadgeBg = _calcBg,
+                BadgeFg = _calcFg,
+                Scope = "Calc",
+                SortTime = DateTime.MaxValue
+            };
+        }
+        catch { return null; }
+    }
+
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
@@ -483,38 +549,198 @@ public partial class QuickSearchWindow : Window
             e.Handled = true;
             return;
         }
-        // Alt+P, Ctrl+P, or F3 triggers preview (avoids Ctrl+Space conflict with Chinese IME)
+        // Space previews immediately when focus is on the results list (not typing in SearchInputBox)
+        if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None && !SearchInputBox.IsFocused)
+        {
+            if (PreviewSelectedFile())
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+        // Alt+P, Ctrl+P, or F3 triggers preview anytime (avoids Ctrl+Space conflict with Chinese IME)
         bool isPreviewKey = (e.Key == Key.F3 && Keyboard.Modifiers == ModifierKeys.None)
             || (e.SystemKey == Key.P && Keyboard.Modifiers == ModifierKeys.Alt)
-            || (e.Key == Key.P && Keyboard.Modifiers == (ModifierKeys.Control));
+            || (e.Key == Key.P && Keyboard.Modifiers == ModifierKeys.Control);
         if (isPreviewKey)
         {
-            if (ResultsListBox.SelectedItem is QuickSearchResultItem item && item.FileEntry != null)
+            if (PreviewSelectedFile())
             {
-                _isClosing = true;
-                var fe = item.FileEntry;
-                Close();
-                _onPreviewFile(fe);
                 e.Handled = true;
+                return;
             }
+        }
+        // Quick Action Menu: Right arrow (at end of text or on list), Shift+F10, or Apps key
+        bool isActionMenuKey = (e.Key == Key.Apps)
+            || (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)
+            || (e.Key == Key.Right && Keyboard.Modifiers == ModifierKeys.None &&
+                (!SearchInputBox.IsFocused || SearchInputBox.CaretIndex >= SearchInputBox.Text.Length));
+        if (isActionMenuKey && ResultsListBox.SelectedItem is QuickSearchResultItem)
+        {
+            ShowActionMenuForSelected();
+            e.Handled = true;
             return;
         }
         if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && SearchInputBox.SelectionLength == 0)
         {
-            if (ResultsListBox.SelectedItem is QuickSearchResultItem item &&
-                !string.IsNullOrWhiteSpace(item.FilePath) &&
-                (File.Exists(item.FilePath) || Directory.Exists(item.FilePath)))
+            CopySelectedFileOrCalc();
+            e.Handled = true;
+        }
+    }
+
+    private bool PreviewSelectedFile()
+    {
+        if (ResultsListBox.SelectedItem is not QuickSearchResultItem item || item.FileEntry == null) return false;
+        var allItems = (ResultsListBox.ItemsSource as IEnumerable<QuickSearchResultItem>)?.ToList() ?? new List<QuickSearchResultItem>();
+        var siblings = allItems.Where(x => x.FileEntry != null).Select(x => x.FileEntry!).ToList();
+        int idx = siblings.FindIndex(x => string.Equals(x.FullPath, item.FileEntry.FullPath, StringComparison.OrdinalIgnoreCase));
+
+        _isPreviewOpen = true;
+        _onPreviewFile(
+            item.FileEntry,
+            siblings,
+            idx,
+            nextFe =>
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    var match = allItems.FirstOrDefault(x => x.FileEntry != null && string.Equals(x.FileEntry.FullPath, nextFe.FullPath, StringComparison.OrdinalIgnoreCase));
+                    if (match != null)
+                    {
+                        ResultsListBox.SelectedItem = match;
+                        ResultsListBox.ScrollIntoView(match);
+                    }
+                });
+            },
+            () =>
             {
                 try
                 {
-                    var sc = new StringCollection { item.FilePath };
-                    System.Windows.Clipboard.SetFileDropList(sc);
-                    ResultCountBadge.Text = "已复制";
+                    if (!_isClosing && IsVisible)
+                    {
+                        var hwnd = new WindowInteropHelper(this).Handle;
+                        if (hwnd != IntPtr.Zero) SetForegroundWindow(hwnd);
+                        Activate();
+                        if (ResultsListBox.SelectedIndex >= 0 &&
+                            ResultsListBox.ItemContainerGenerator.ContainerFromIndex(ResultsListBox.SelectedIndex) is ListBoxItem lbi)
+                        {
+                            lbi.Focus();
+                        }
+                        else
+                        {
+                            ResultsListBox.Focus();
+                        }
+                    }
                 }
                 catch { }
-                e.Handled = true;
+            },
+            () => _isPreviewOpen = false);
+        return true;
+    }
+
+    private void CopySelectedFileOrCalc()
+    {
+        if (ResultsListBox.SelectedItem is not QuickSearchResultItem item) return;
+        if (item.Scope == "Calc")
+        {
+            try
+            {
+                System.Windows.Clipboard.SetText(item.Title);
+                ResultCountBadge.Text = "已复制";
+            }
+            catch { }
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.FilePath) && (File.Exists(item.FilePath) || Directory.Exists(item.FilePath)))
+        {
+            try
+            {
+                var sc = new StringCollection { item.FilePath };
+                System.Windows.Clipboard.SetFileDropList(sc);
+                ResultCountBadge.Text = "已复制";
+            }
+            catch { }
+        }
+    }
+
+    private void ShowActionMenuForSelected()
+    {
+        if (ResultsListBox.SelectedItem is not QuickSearchResultItem item) return;
+        var cm = new ContextMenu();
+        if (item.Scope == "Calc")
+        {
+            var mCopyCalc = new MenuItem { Header = $"复制计算结果：{item.Title}" };
+            mCopyCalc.Click += (_, _) => { CopySelectedFileOrCalc(); SafeClose(); };
+            cm.Items.Add(mCopyCalc);
+        }
+        else
+        {
+            var mOpen = new MenuItem { Header = "打开 (Enter)" };
+            mOpen.Click += (_, _) => ExecuteSelected();
+            cm.Items.Add(mOpen);
+
+            if (item.FileEntry != null)
+            {
+                var mPreview = new MenuItem { Header = "快速预览 (Space)" };
+                mPreview.Click += (_, _) => PreviewSelectedFile();
+                cm.Items.Add(mPreview);
+            }
+
+            if (!string.IsNullOrWhiteSpace(item.FilePath))
+            {
+                var mReveal = new MenuItem { Header = "打开文件位置 (Alt+Enter)" };
+                mReveal.Click += (_, _) => RevealSelectedInExplorer();
+                cm.Items.Add(mReveal);
+
+                cm.Items.Add(new Separator());
+
+                var mCopyFile = new MenuItem { Header = "复制文件（可直贴微信/企微）" };
+                mCopyFile.Click += (_, _) => CopySelectedFileOrCalc();
+                cm.Items.Add(mCopyFile);
+
+                var mCopyPath = new MenuItem { Header = "复制完整路径" };
+                mCopyPath.Click += (_, _) =>
+                {
+                    try
+                    {
+                        System.Windows.Clipboard.SetText(item.FilePath);
+                        ResultCountBadge.Text = "已复制";
+                    }
+                    catch { }
+                };
+                cm.Items.Add(mCopyPath);
+            }
+
+            if (item.FileEntry != null && _onRecycleFile != null)
+            {
+                cm.Items.Add(new Separator());
+                var mRecycle = new MenuItem { Header = "移至回收站" };
+                mRecycle.Click += (_, _) =>
+                {
+                    var fe = item.FileEntry;
+                    SafeClose();
+                    _onRecycleFile(fe);
+                };
+                cm.Items.Add(mRecycle);
             }
         }
+
+        if (ResultsListBox.SelectedIndex >= 0 &&
+            ResultsListBox.ItemContainerGenerator.ContainerFromIndex(ResultsListBox.SelectedIndex) is ListBoxItem lbi)
+        {
+            cm.PlacementTarget = lbi;
+            cm.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        }
+        else
+        {
+            cm.PlacementTarget = ResultsListBox;
+            cm.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+        }
+
+        _isContextMenuOpen = true;
+        cm.Closed += (_, _) => _isContextMenuOpen = false;
+        cm.IsOpen = true;
     }
 
     private void RevealSelectedInExplorer()
@@ -544,6 +770,12 @@ public partial class QuickSearchWindow : Window
     private void ExecuteSelected()
     {
         if (ResultsListBox.SelectedItem is not QuickSearchResultItem item) return;
+        if (item.Scope == "Calc")
+        {
+            try { System.Windows.Clipboard.SetText(item.Title); } catch { }
+            SafeClose();
+            return;
+        }
         SafeClose();
         if (item.AppEntry != null)
         {
@@ -594,9 +826,8 @@ public partial class QuickSearchWindow : Window
         e.Handled = true;
         if (sender is System.Windows.Controls.Button btn && btn.Tag is QuickSearchResultItem item && item.FileEntry != null)
         {
-            var fe = item.FileEntry;
-            SafeClose();
-            _onPreviewFile(fe);
+            ResultsListBox.SelectedItem = item;
+            PreviewSelectedFile();
         }
     }
 
@@ -612,6 +843,20 @@ public partial class QuickSearchWindow : Window
         if (lbi?.DataContext is QuickSearchResultItem item)
         {
             _dragSourceItem = item;
+            ResultsListBox.SelectedItem = item;
+            if (SearchInputBox.IsFocused) Keyboard.ClearFocus();
+            lbi.Focus();
+        }
+    }
+
+    private void ResultsListBox_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        var lbi = FindListBoxItem(e.OriginalSource as DependencyObject);
+        if (lbi?.DataContext is QuickSearchResultItem item)
+        {
+            ResultsListBox.SelectedItem = item;
+            ShowActionMenuForSelected();
+            e.Handled = true;
         }
     }
 

@@ -46,7 +46,14 @@ public class DesktopWindowHelper : IDisposable
     private const uint SWP_SHOWWINDOW = 0x0040;
 
     private const int WH_MOUSE_LL = 14;
+    private const int WH_KEYBOARD_LL = 13;
     private const int WM_LBUTTONDOWN = 0x0201;
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_KEYUP = 0x0101;
+    private const int WM_SYSKEYDOWN = 0x0104;
+    private const int WM_SYSKEYUP = 0x0105;
+    private const uint VK_LCONTROL = 0xA2;
+    private const uint VK_RCONTROL = 0xA3;
     private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
@@ -60,8 +67,10 @@ public class DesktopWindowHelper : IDisposable
     private static readonly uint GracefulExitBroadcastMsg = RegisterWindowMessage("DeskWorkbench_GracefulExit_Message_v3");
     private static readonly uint TaskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
     private static readonly uint BlankDesktopDblClickMsg = RegisterWindowMessage("DeskWorkbench_BlankDesktopDblClick_v2");
+    private static readonly uint DoubleCtrlQuickSearchMsg = RegisterWindowMessage("DeskWorkbench_DoubleCtrlQuickSearch_v1");
 
     private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+    private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
     private delegate void WinEventDelegate(
         IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
         int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
@@ -123,6 +132,9 @@ public class DesktopWindowHelper : IDisposable
     private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
 
     [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnhookWindowsHookEx(IntPtr hhk);
 
     [DllImport("user32.dll")]
@@ -175,6 +187,13 @@ public class DesktopWindowHelper : IDisposable
     private WinEventDelegate? _winEventProc;
     private IntPtr _mouseHook;
     private LowLevelMouseProc? _mouseProc;
+    private bool _doubleCtrlEnabled;
+    private IntPtr _kbHook;
+    private LowLevelKeyboardProc? _kbProc;
+    private bool _ctrlHeld;
+    private bool _ctrlDownAlone;
+    private long _ctrlDownTick;
+    private long _lastPureCtrlTapTick;
     private uint _lastDesktopClickTime;
     private POINT _lastDesktopClickPt;
     private readonly StringBuilder _clsBuf = new(64);
@@ -284,6 +303,94 @@ public class DesktopWindowHelper : IDisposable
     {
         _searchHotkeyEnabled = enable;
         ApplyQuickSearchHotkeyState();
+    }
+
+    public void SetDoubleCtrlQuickSearchEnabled(bool enable)
+    {
+        _doubleCtrlEnabled = enable;
+        if (enable && _registerHotkey && _hwnd != IntPtr.Zero)
+        {
+            if (_kbHook == IntPtr.Zero)
+            {
+                _kbProc = LowLevelKeyboardCallback;
+                _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc, GetModuleHandle(null), 0);
+            }
+        }
+        else
+        {
+            DetachKeyboardHook();
+        }
+    }
+
+    private void DetachKeyboardHook()
+    {
+        _ctrlHeld = false;
+        _ctrlDownAlone = false;
+        _lastPureCtrlTapTick = 0;
+        if (_kbHook != IntPtr.Zero)
+        {
+            UnhookWindowsHookEx(_kbHook);
+            _kbHook = IntPtr.Zero;
+        }
+        _kbProc = null;
+    }
+
+    private IntPtr LowLevelKeyboardCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && _doubleCtrlEnabled && !_isSessionLocked)
+        {
+            try
+            {
+                int msg = wParam.ToInt32();
+                uint vk = (uint)Marshal.ReadInt32(lParam);
+                bool isCtrl = vk is VK_LCONTROL or VK_RCONTROL;
+                bool isDown = msg is WM_KEYDOWN or WM_SYSKEYDOWN;
+                bool isUp = msg is WM_KEYUP or WM_SYSKEYUP;
+
+                if (isCtrl && isDown)
+                {
+                    if (!_ctrlHeld)
+                    {
+                        _ctrlHeld = true;
+                        _ctrlDownAlone = true;
+                        _ctrlDownTick = Environment.TickCount64;
+                    }
+                }
+                else if (isCtrl && isUp)
+                {
+                    long now = Environment.TickCount64;
+                    if (_ctrlHeld && _ctrlDownAlone && (now - _ctrlDownTick) <= 280)
+                    {
+                        if (_lastPureCtrlTapTick != 0 && (now - _lastPureCtrlTapTick) <= 360)
+                        {
+                            _lastPureCtrlTapTick = 0;
+                            if (_hwnd != IntPtr.Zero && DoubleCtrlQuickSearchMsg != 0)
+                            {
+                                PostMessage(_hwnd, DoubleCtrlQuickSearchMsg, IntPtr.Zero, IntPtr.Zero);
+                            }
+                        }
+                        else
+                        {
+                            _lastPureCtrlTapTick = now;
+                        }
+                    }
+                    else
+                    {
+                        _lastPureCtrlTapTick = 0;
+                    }
+                    _ctrlHeld = false;
+                    _ctrlDownAlone = false;
+                }
+                else if (isDown)
+                {
+                    // Any other key pressed (e.g. Ctrl+C/V/S) invalidates pure Ctrl tap
+                    _ctrlDownAlone = false;
+                    _lastPureCtrlTapTick = 0;
+                }
+            }
+            catch { }
+        }
+        return CallNextHookEx(_kbHook, nCode, wParam, lParam);
     }
 
     private void ApplyQuickSearchHotkeyState()
@@ -613,6 +720,13 @@ public class DesktopWindowHelper : IDisposable
             return IntPtr.Zero;
         }
 
+        if (_registerHotkey && DoubleCtrlQuickSearchMsg != 0 && (uint)msg == DoubleCtrlQuickSearchMsg)
+        {
+            QuickSearchRequested?.Invoke();
+            handled = true;
+            return IntPtr.Zero;
+        }
+
         if (msg == WM_WINDOWPOSCHANGING && !IsPeeking)
         {
             var wp = Marshal.PtrToStructure<WINDOWPOS>(lParam);
@@ -626,6 +740,7 @@ public class DesktopWindowHelper : IDisposable
     public void Dispose()
     {
         SetBlankDesktopDoubleClickEnabled(false);
+        DetachKeyboardHook();
         if (_hotkeyRegistered && _hwnd != IntPtr.Zero)
         {
             UnregisterHotKey(_hwnd, HOTKEY_ID);

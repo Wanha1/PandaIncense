@@ -1,8 +1,11 @@
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace DeskWorkbench.Services;
 
@@ -127,6 +130,85 @@ public static class SystemSearchService
         IntPtr h = FindWindow("EVERYTHING_TASKBAR_NOTIFICATION", null);
         if (h != IntPtr.Zero) return h;
         return FindWindow("EVERYTHING_TASKBAR_NOTIFICATION_(1.5a)", null);
+    }
+
+    private static readonly object EnhancedCheckLock = new();
+    private static bool _enhancedSearchCached;
+    private static long _enhancedSearchCheckedTick;
+
+    public static bool HasNonSystemFixedDrives()
+    {
+        try
+        {
+            return DriveInfo.GetDrives().Any(d =>
+                d.IsReady &&
+                d.DriveType == DriveType.Fixed &&
+                !string.Equals(d.Name, @"C:\", StringComparison.OrdinalIgnoreCase));
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Zero-UAC read-only check for Windows 10/11 Enhanced Search indexing coverage (cached 60s).
+    /// Returns true if CrawlScopeManager includes a full drive root (not just C:\Users\ or Start Menu).
+    /// </summary>
+    public static bool IsWindowsEnhancedSearchEnabled()
+    {
+        lock (EnhancedCheckLock)
+        {
+            long now = Environment.TickCount64;
+            if (_enhancedSearchCheckedTick != 0 && (now - _enhancedSearchCheckedTick) < 60_000)
+            {
+                return _enhancedSearchCached;
+            }
+        }
+
+        bool enhanced = false;
+        try
+        {
+            using var rules = Registry.LocalMachine.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows Search\CrawlScopeManager\Windows\SystemIndex\WorkingSetRules", false);
+            if (rules != null)
+            {
+                foreach (var name in rules.GetSubKeyNames())
+                {
+                    using var sub = rules.OpenSubKey(name, false);
+                    if (sub == null) continue;
+                    int include = 0;
+                    if (sub.GetValue("Include") is int iv) include = iv;
+                    if (include != 1) continue;
+
+                    string url = (sub.GetValue("URL") as string ?? string.Empty).Trim();
+                    if (!url.StartsWith("file:///", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    // Matches full drive roots like file:///C:\[guid]\ or file:///D:\[guid]\ or file:///D:\
+                    bool isFullDriveRoot = Regex.IsMatch(url, @"^file:///[A-Za-z]:\\(\[[^\]]+\]\\)?$", RegexOptions.IgnoreCase);
+                    bool isNonCDrive = Regex.IsMatch(url, @"^file:///[D-Zd-z]:\\", RegexOptions.IgnoreCase);
+                    if (isFullDriveRoot || isNonCDrive)
+                    {
+                        enhanced = true;
+                        break;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        lock (EnhancedCheckLock)
+        {
+            _enhancedSearchCached = enhanced;
+            _enhancedSearchCheckedTick = Environment.TickCount64;
+        }
+        return enhanced;
+    }
+
+    public static void OpenWindowsSearchSettings()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("ms-settings:cortana-windowssearch") { UseShellExecute = true });
+        }
+        catch { }
     }
 
     public static bool IsEverythingRunning() => FindEverythingIpcWindow() != IntPtr.Zero;

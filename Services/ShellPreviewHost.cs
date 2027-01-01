@@ -120,6 +120,9 @@ public sealed class ShellPreviewHost : HwndHost
         var direct = LookupSingleExtension(ext);
         if (direct.HasValue) return direct;
 
+        // Do NOT fall back .wps / .et / .dps to Microsoft Office CLSIDs because Office previewers reject WPS binary files.
+        if (ext is ".wps" or ".et" or ".dps") return null;
+
         string? fallbackExt = ext switch
         {
             ".xlsm" or ".xlsb" or ".xls" => ".xlsx",

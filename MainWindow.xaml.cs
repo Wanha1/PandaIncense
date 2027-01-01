@@ -711,6 +711,7 @@ public partial class MainWindow : Window
         _runtimeInitialized = true;
 
         _windowHelper.Attach(showOnAttach: !_config.MultiBoxMode, enableSearchHotkey: _config.EnableQuickSearchHotkey);
+        _windowHelper.SetDoubleCtrlQuickSearchEnabled(_config.EnableDoubleCtrlQuickSearch);
         _windowHelper.SetBlankDesktopDoubleClickEnabled(_config.DoubleClickDesktopToggle);
         HotkeyBadge.Text = _windowHelper.ActiveHotkeyLabel;
         if (_quickSearchMenuItem != null)
@@ -2922,7 +2923,8 @@ public partial class MainWindow : Window
         IReadOnlyList<FileEntry>? siblingList = null,
         int currentIndex = -1,
         Action<FileEntry>? onNavigateSelection = null,
-        Action? onReturnFocus = null)
+        Action? onReturnFocus = null,
+        Action? onPreviewClosed = null)
     {
         if (Environment.TickCount64 - _lastPreviewClosedBySpaceTick <= 360 &&
             string.Equals(_lastPreviewClosedBySpacePath, fe.FullPath, StringComparison.OrdinalIgnoreCase))
@@ -2930,6 +2932,7 @@ public partial class MainWindow : Window
             _lastPreviewClosedBySpaceTick = 0;
             _lastPreviewClosedBySpacePath = null;
             RevealInExplorer(fe);
+            onPreviewClosed?.Invoke();
             return;
         }
 
@@ -2941,6 +2944,7 @@ public partial class MainWindow : Window
                 try
                 {
                     Process.Start(new ProcessStartInfo(ql, $"\"{fe.FullPath}\"") { UseShellExecute = true });
+                    onPreviewClosed?.Invoke();
                     return;
                 }
                 catch { }
@@ -2952,7 +2956,11 @@ public partial class MainWindow : Window
             bool sameFile = string.Equals(_activePreviewWindow.PreviewedFilePath, fe.FullPath, StringComparison.OrdinalIgnoreCase);
             try { _activePreviewWindow.Close(); } catch { }
             _activePreviewWindow = null;
-            if (sameFile) return;
+            if (sameFile)
+            {
+                onPreviewClosed?.Invoke();
+                return;
+            }
         }
 
         var win = new QuickPreviewWindow(
@@ -2967,10 +2975,12 @@ public partial class MainWindow : Window
                 _lastPreviewClosedBySpaceTick = Environment.TickCount64;
                 _lastPreviewClosedBySpacePath = closedPath;
                 onReturnFocus?.Invoke();
-            });
+            },
+            onProgress => PluginManagerService.InstallOrUpdatePluginAsync("powertoys", isUpdate: false, onProgress));
         win.Closed += (_, _) =>
         {
             if (ReferenceEquals(_activePreviewWindow, win)) _activePreviewWindow = null;
+            onPreviewClosed?.Invoke();
             ScheduleMemoryTrim(2200);
         };
         _activePreviewWindow = win;
@@ -3780,6 +3790,7 @@ public partial class MainWindow : Window
             TakeoverCheck.IsChecked = _config.TakeoverNativeDesktop;
             TrayAnimationCheck.IsChecked = _config.TrayAnimationEnabled;
             QuickSearchHotkeyCheck.IsChecked = _config.EnableQuickSearchHotkey;
+            DoubleCtrlQuickSearchCheck.IsChecked = _config.EnableDoubleCtrlQuickSearch;
             PreferBuiltInPreviewCheck.IsChecked = _config.PreferBuiltInPreview;
             AutoCheckUpdatesCheck.IsChecked = _config.AutoCheckUpdates;
             AutoStartCheck.IsChecked = AppConfigService.IsAutoStartEnabled();
@@ -3978,9 +3989,11 @@ public partial class MainWindow : Window
         var win = new QuickSearchWindow(
             corpus,
             _isDarkTheme,
-            fe => QuickPreviewEntry(fe),
+            (fe, siblings, idx, onNav, onReturnFocus, onPreviewClosed) =>
+                QuickPreviewEntry(fe, siblings, idx, onNav, onReturnFocus, onPreviewClosed),
             OpenEntry,
-            LaunchAppShortcut);
+            LaunchAppShortcut,
+            fe => RecycleEntries(new List<FileEntry> { fe }));
         win.Closed += (_, _) =>
         {
             if (ReferenceEquals(_quickSearchWindow, win)) _quickSearchWindow = null;
@@ -4530,6 +4543,13 @@ public partial class MainWindow : Window
             {
                 _quickSearchMenuItem.Text = $"🔍 全局搜索 ({_windowHelper.SearchHotkeyLabel})";
             }
+        }
+
+        bool doubleCtrl = DoubleCtrlQuickSearchCheck.IsChecked == true;
+        if (doubleCtrl != _config.EnableDoubleCtrlQuickSearch)
+        {
+            _config.EnableDoubleCtrlQuickSearch = doubleCtrl;
+            _windowHelper.SetDoubleCtrlQuickSearchEnabled(doubleCtrl);
         }
 
         bool preferBuiltIn = PreferBuiltInPreviewCheck.IsChecked == true;

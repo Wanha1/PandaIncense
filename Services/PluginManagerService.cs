@@ -49,13 +49,24 @@ public static class PluginManagerService
             Id: "quicklook",
             Name: "QuickLook",
             Category: "全格式空格预览",
-            Tagline: "补齐 PDF 原版排版、复杂 Office 图表、CAD/PSD/7z 及系统资源管理器全局空格预览。",
+            Tagline: "轻量专一，资源管理器与桌面统一按空格预览，可选装插件补齐裸机 Office/PDF/PSD。",
             ApproxSize: "~60 MB",
             License: "GPL-3.0 开源",
             WingetId: "QL-Win.QuickLook",
             OfficialUrl: "https://github.com/QL-Win/QuickLook/releases",
             Probe: ProbeQuickLook,
-            TryLaunchBackground: LaunchQuickLookBackground)
+            TryLaunchBackground: LaunchQuickLookBackground),
+        new(
+            Id: "powertoys",
+            Name: "PowerToys",
+            Category: "微软官方预览与效率",
+            Tagline: "微软官方出品，安装即给系统与熊猫烧香补齐 PDF / Markdown / SVG 原生原版预览。",
+            ApproxSize: "~260 MB",
+            License: "MIT 微软官方",
+            WingetId: "Microsoft.PowerToys",
+            OfficialUrl: "https://learn.microsoft.com/windows/powertoys/",
+            Probe: ProbePowerToys,
+            TryLaunchBackground: LaunchPowerToysBackground)
     ];
 
     public static PluginDescriptor? GetPlugin(string id)
@@ -102,6 +113,58 @@ public static class PluginManagerService
             return new PluginProbeResult(true, false, exe, "已安装 · 空格时自动调用");
         }
         return new PluginProbeResult(false, false, null, "未安装（当前用内置全能预览）");
+    }
+
+    public static PluginProbeResult ProbePowerToys()
+    {
+        bool running = false;
+        string? runningExe = null;
+        try
+        {
+            var procs = Process.GetProcessesByName("PowerToys");
+            if (procs.Length > 0)
+            {
+                running = true;
+                try { runningExe = procs[0].MainModule?.FileName; } catch { }
+            }
+            foreach (var p in procs) p.Dispose();
+        }
+        catch { }
+
+        string[] candidates =
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerToys", "PowerToys.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerToys", "PowerToys.exe")
+        };
+        string? exe = runningExe ?? candidates.FirstOrDefault(File.Exists);
+        if (running)
+        {
+            return new PluginProbeResult(true, true, exe, "运行中 · 已补齐 PDF/MD/SVG 原生预览");
+        }
+        if (!string.IsNullOrWhiteSpace(exe))
+        {
+            return new PluginProbeResult(true, false, exe, "已安装 · 系统预览组件已就绪");
+        }
+        return new PluginProbeResult(false, false, null, "未安装（微软官方预览增强套件）");
+    }
+
+    public static bool LaunchPowerToysBackground(string exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath)) return false;
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = exePath,
+                UseShellExecute = true,
+                WorkingDirectory = Path.GetDirectoryName(exePath) ?? string.Empty
+            });
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static bool IsListaryPresent()
@@ -309,7 +372,12 @@ public static class PluginManagerService
         onProgress?.Invoke($"正在停止并卸载 {plugin.Name}...");
         try
         {
-            string procName = pluginId.Equals("everything", StringComparison.OrdinalIgnoreCase) ? "Everything" : "QuickLook";
+            string procName = pluginId.ToLowerInvariant() switch
+            {
+                "everything" => "Everything",
+                "powertoys" => "PowerToys",
+                _ => "QuickLook"
+            };
             foreach (var p in Process.GetProcessesByName(procName))
             {
                 try { p.Kill(); p.WaitForExit(1500); } catch { }
