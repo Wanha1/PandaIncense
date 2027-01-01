@@ -149,6 +149,7 @@ public partial class QuickPreviewWindow : Window
     private bool _isClosed;
     private long _openedTick;
     private int _loadSeq;
+    private FileEntry? _pendingInitialEntry;
 
     public QuickPreviewWindow(
         FileEntry entry,
@@ -183,7 +184,11 @@ public partial class QuickPreviewWindow : Window
         }
 
         UpdateSiblingNavUi();
-        ApplyEntryHeaderAndLoad(entry);
+        TitleText.Text = entry.Name;
+        var initIcon = entry.Icon ?? IconHelper.GetIcon(entry.FullPath, entry.IsDirectory, 24);
+        FileIconImg.Source = initIcon;
+        LoadingIcon.Source = IconHelper.GetIcon(entry.FullPath, entry.IsDirectory, 48) ?? initIcon;
+        _pendingInitialEntry = entry;
     }
 
     private void UpdateSiblingNavUi()
@@ -322,6 +327,13 @@ public partial class QuickPreviewWindow : Window
             Focus();
         }
         catch { }
+
+        if (_pendingInitialEntry != null)
+        {
+            var init = _pendingInitialEntry;
+            _pendingInitialEntry = null;
+            ApplyEntryHeaderAndLoad(init);
+        }
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -391,51 +403,113 @@ public partial class QuickPreviewWindow : Window
             return;
         }
 
-        // 2. Images (including iPhone .heic/.heif, .avif, .tif/.tiff via Windows WIC codec)
+        // 2. Images (including iPhone .heic/.heif, .avif, .tif/.tiff via Windows WIC codec) — decoded off UI thread!
         if (ImageExts.Contains(ext))
         {
-            try
+            int seq = _loadSeq;
+            string path = entry.FullPath;
+            long fileLen = 0;
+            try { fileLen = new FileInfo(path).Length; } catch { }
+            if (fileLen > 400 * 1024)
             {
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 1600;
-                bmp.UriSource = new Uri(entry.FullPath, UriKind.Absolute);
-                bmp.EndInit();
-                bmp.Freeze();
-                ImagePreview.Source = bmp;
-                ImagePreview.Visibility = Visibility.Visible;
-                FooterPath.Text = $"图片预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
-                return;
+                ShowLoadingOverlay("正在解码高清图片...", $"{FileEntry.FormatFileSize(fileLen)}");
             }
-            catch { }
+            _ = Task.Run(() =>
+            {
+                BitmapImage? decoded = null;
+                try
+                {
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.DecodePixelWidth = 1600;
+                    bmp.UriSource = new Uri(path, UriKind.Absolute);
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    decoded = bmp;
+                }
+                catch { }
+
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (_isClosed || seq != _loadSeq) return;
+                    HideLoadingOverlay();
+                    if (decoded != null)
+                    {
+                        ImagePreview.Source = decoded;
+                        ImagePreview.Visibility = Visibility.Visible;
+                        FooterPath.Text = $"图片预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
+                    }
+                    else
+                    {
+                        ShowMetadataFallback(entry, "系统暂未安装此图片格式的解码器，可按 Enter 用系统看图软件打开。");
+                    }
+                });
+            });
+            return;
         }
 
-        // 2b. Apple iWork (.pages / .numbers / .key) embedded preview image
+        // 2b. Apple iWork (.pages / .numbers / .key) embedded preview image — off UI thread!
         if (AppleIWorkExts.Contains(ext))
         {
-            var iworkBmp = DocumentPreviewParser.TryExtractAppleIWorkPreviewImage(entry.FullPath);
-            if (iworkBmp != null)
+            int seq = _loadSeq;
+            string path = entry.FullPath;
+            ShowLoadingOverlay("正在读取苹果文档预览...", "提取内嵌高清缩略图");
+            _ = Task.Run(() =>
             {
-                ImagePreview.Source = iworkBmp;
-                ImagePreview.Visibility = Visibility.Visible;
-                FooterPath.Text = $"苹果 iWork 预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
-                return;
-            }
+                var iworkBmp = DocumentPreviewParser.TryExtractAppleIWorkPreviewImage(path);
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (_isClosed || seq != _loadSeq) return;
+                    HideLoadingOverlay();
+                    if (iworkBmp != null)
+                    {
+                        ImagePreview.Source = iworkBmp;
+                        ImagePreview.Visibility = Visibility.Visible;
+                        FooterPath.Text = $"苹果 iWork 预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
+                    }
+                    else
+                    {
+                        ShowMetadataFallback(entry, "未在此苹果文档中找到内嵌预览图，可按 Enter 用默认程序打开。");
+                    }
+                });
+            });
+            return;
         }
 
-        // 2c. XMind mind maps (.xmind) thumbnail or outline fallback
+        // 2c. XMind mind maps (.xmind) thumbnail or outline fallback — off UI thread!
         if (XMindExts.Contains(ext))
         {
-            var xmindBmp = DocumentPreviewParser.TryExtractXMindPreviewImage(entry.FullPath);
-            if (xmindBmp != null)
+            int seq = _loadSeq;
+            string path = entry.FullPath;
+            ShowLoadingOverlay("正在读取思维导图...", "优先加载高清画布缩略图");
+            _ = Task.Run(() =>
             {
-                ImagePreview.Source = xmindBmp;
-                ImagePreview.Visibility = Visibility.Visible;
-                FooterPath.Text = $"思维导图预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
-                return;
-            }
-            LoadTextAsync(() => DocumentPreviewParser.ParseXMindOutline(entry.FullPath), entry, "思维导图大纲");
+                var xmindBmp = DocumentPreviewParser.TryExtractXMindPreviewImage(path);
+                if (xmindBmp != null)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_isClosed || seq != _loadSeq) return;
+                        HideLoadingOverlay();
+                        ImagePreview.Source = xmindBmp;
+                        ImagePreview.Visibility = Visibility.Visible;
+                        FooterPath.Text = $"思维导图预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
+                    });
+                    return;
+                }
+                string outline;
+                try { outline = DocumentPreviewParser.ParseXMindOutline(path); }
+                catch (Exception ex) { outline = $"导图大纲读取失败：{ex.Message}"; }
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (_isClosed || seq != _loadSeq) return;
+                    HideLoadingOverlay();
+                    TextPreview.Text = outline;
+                    TextPreview.Visibility = Visibility.Visible;
+                    FooterPath.Text = $"思维导图大纲  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置";
+                });
+            });
             return;
         }
 
@@ -814,30 +888,30 @@ public partial class QuickPreviewWindow : Window
 
     private async void MountShellPreviewAsync(FileEntry entry, string ext, Guid clsid, bool hasFastBuiltIn)
     {
-        int seq = _loadSeq;
-        HideAllPreviewViews();
-        DisposeShellHost();
-        ShowLoadingOverlay(
-            "正在加载原版排版...",
-            hasFastBuiltIn ? "系统原版组件渲染中 · 可点右上角「⚡ 极速速览」秒看" : "系统原版组件渲染中，请稍候...");
-        FooterPath.Text = $"系统原版预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
-
-        // Allow WPF to render the shimmer animation frame before synchronous COM initialization
-        await Task.Delay(45);
-        if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
-
-        // Safety timeout in case a quirky third-party previewer never fires OnLoadSucceeded
-        _shimmerSafetyTimer?.Stop();
-        _shimmerSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(5000) };
-        _shimmerSafetyTimer.Tick += (_, _) =>
-        {
-            _shimmerSafetyTimer?.Stop();
-            if (!_isClosed && seq == _loadSeq) HideLoadingOverlay();
-        };
-        _shimmerSafetyTimer.Start();
-
         try
         {
+            int seq = _loadSeq;
+            HideAllPreviewViews();
+            DisposeShellHost();
+            ShowLoadingOverlay(
+                "正在加载原版排版...",
+                hasFastBuiltIn ? "系统原版组件渲染中 · 可点右上角「⚡ 极速速览」秒看" : "系统原版组件渲染中，请稍候...");
+            FooterPath.Text = $"系统原版预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
+
+            // Allow WPF to render the shimmer animation frame before synchronous COM initialization
+            await Task.Delay(45);
+            if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
+
+            // Safety timeout in case a quirky third-party previewer never fires OnLoadSucceeded
+            _shimmerSafetyTimer?.Stop();
+            _shimmerSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(5000) };
+            _shimmerSafetyTimer.Tick += (_, _) =>
+            {
+                _shimmerSafetyTimer?.Stop();
+                if (!_isClosed && seq == _loadSeq) HideLoadingOverlay();
+            };
+            _shimmerSafetyTimer.Start();
+
             var host = new ShellPreviewHost(entry.FullPath, clsid)
             {
                 OnLoadSucceeded = () =>
@@ -1312,40 +1386,56 @@ public partial class QuickPreviewWindow : Window
     private async void InstallQuickLookBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_onInstallQuickLook == null) return;
-        InstallQuickLookBtn.IsEnabled = false;
-        InstallPowerToysBtn.IsEnabled = false;
-        InstallQuickLookBtn.Content = "正在通过官方源安装 QuickLook...";
-        var (ok, msg) = await _onInstallQuickLook(progress =>
-            Dispatcher.BeginInvoke(() => InstallQuickLookBtn.Content = progress));
-        if (ok)
+        try
         {
-            Close();
+            InstallQuickLookBtn.IsEnabled = false;
+            InstallPowerToysBtn.IsEnabled = false;
+            InstallQuickLookBtn.Content = "正在通过官方源安装 QuickLook...";
+            var (ok, msg) = await _onInstallQuickLook(progress =>
+                Dispatcher.BeginInvoke(() => InstallQuickLookBtn.Content = progress));
+            if (ok)
+            {
+                Close();
+            }
+            else
+            {
+                InstallQuickLookBtn.IsEnabled = true;
+                InstallPowerToysBtn.IsEnabled = true;
+                InstallQuickLookBtn.Content = msg;
+            }
         }
-        else
+        catch
         {
             InstallQuickLookBtn.IsEnabled = true;
             InstallPowerToysBtn.IsEnabled = true;
-            InstallQuickLookBtn.Content = msg;
         }
     }
 
     private async void InstallPowerToysBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_onInstallPowerToys == null) return;
-        InstallQuickLookBtn.IsEnabled = false;
-        InstallPowerToysBtn.IsEnabled = false;
-        InstallPowerToysBtn.Content = "正在通过微软官方源安装 PowerToys...";
-        var (ok, msg) = await _onInstallPowerToys(progress =>
-            Dispatcher.BeginInvoke(() => InstallPowerToysBtn.Content = progress));
-        if (ok)
+        try
         {
-            Close();
+            InstallQuickLookBtn.IsEnabled = false;
+            InstallPowerToysBtn.IsEnabled = false;
+            InstallPowerToysBtn.Content = "正在通过微软官方源安装 PowerToys...";
+            var (ok, msg) = await _onInstallPowerToys(progress =>
+                Dispatcher.BeginInvoke(() => InstallPowerToysBtn.Content = progress));
+            if (ok)
+            {
+                Close();
+            }
+            else
+            {
+                InstallQuickLookBtn.IsEnabled = true;
+                InstallPowerToysBtn.IsEnabled = true;
+                InstallPowerToysBtn.Content = msg;
+            }
         }
-        else
+        catch
         {
             InstallQuickLookBtn.IsEnabled = true;
             InstallPowerToysBtn.IsEnabled = true;
-            InstallPowerToysBtn.Content = msg;
         }
     }
 

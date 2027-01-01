@@ -81,7 +81,7 @@ public static class IconHelper
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
-    private const int MaxCacheEntries = 240;
+    private const int MaxCacheEntries = 512;
     private static readonly ConcurrentDictionary<string, ImageSource?> Cache = new(StringComparer.OrdinalIgnoreCase);
 
     public static ImageSource? GetIcon(string fullPath, bool isDirectory, int targetSize = 24)

@@ -14,6 +14,7 @@ public partial class App : System.Windows.Application
     private static Mutex? _singleInstanceMutex;
     private static bool _ownsSingleInstanceMutex;
     private static int _mutexOwnerThreadId;
+    private static readonly object LogLock = new();
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -55,6 +56,11 @@ public partial class App : System.Windows.Application
         {
             if (args.ExceptionObject is Exception ex) LogError("UnhandledException", ex);
             NativeDesktopService.RestoreNativeIcons();
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            LogError("UnobservedTaskException", args.Exception);
+            args.SetObserved();
         };
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
@@ -205,14 +211,17 @@ public partial class App : System.Windows.Application
     {
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskWorkbench");
-            Directory.CreateDirectory(dir);
-            var logPath = Path.Combine(dir, "error.log");
-            if (File.Exists(logPath) && new FileInfo(logPath).Length > 512 * 1024)
+            lock (LogLock)
             {
-                try { File.Move(logPath, logPath + ".old", overwrite: true); } catch { }
+                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskWorkbench");
+                Directory.CreateDirectory(dir);
+                var logPath = Path.Combine(dir, "error.log");
+                if (File.Exists(logPath) && new FileInfo(logPath).Length > 512 * 1024)
+                {
+                    try { File.Move(logPath, logPath + ".old", overwrite: true); } catch { }
+                }
+                File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {tag}: {ex}\r\n");
             }
-            File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {tag}: {ex}\r\n");
         }
         catch { }
     }

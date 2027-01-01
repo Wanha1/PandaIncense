@@ -100,6 +100,7 @@ public sealed class ShellPreviewHost : HwndHost
     private IShellItem? _shellItem;
     private bool _didPreview;
     private bool _failedNotified;
+    private bool _isDestroyed;
 
     public bool LoadSucceeded { get; private set; }
     public Action? OnLoadSucceeded { get; set; }
@@ -191,12 +192,21 @@ public sealed class ShellPreviewHost : HwndHost
 
     protected override HandleRef BuildWindowCore(HandleRef hwndParent)
     {
-        // Create at 1x1 so the previewer never paints a huge unaligned box before WPF positions the host HWND.
+        // Create at 1x1 and defer COM RPC off BuildWindowCore so WPF's suspended Dispatcher
+        // NEVER throws InvalidOperationException ("调度程序处理已暂停，但仍在处理消息").
         _hostHwnd = CreateWindowEx(
             0, "static", string.Empty,
             WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
             0, 0, 1, 1,
             hwndParent.Handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, InitializeComAndPreview);
+        return new HandleRef(this, _hostHwnd);
+    }
+
+    private void InitializeComAndPreview()
+    {
+        if (_isDestroyed || _hostHwnd == IntPtr.Zero) return;
 
         object? obj = null;
         try
@@ -205,8 +215,15 @@ public sealed class ShellPreviewHost : HwndHost
             if (comType != null)
             {
                 obj = Activator.CreateInstance(comType);
+                if (_isDestroyed || _hostHwnd == IntPtr.Zero) return;
+
                 if (obj is IPreviewHandler ph && TryInitializeHandler(obj))
                 {
+                    if (_isDestroyed || _hostHwnd == IntPtr.Zero)
+                    {
+                        try { ph.Unload(); } catch { }
+                        return;
+                    }
                     _handler = ph;
                     obj = null; // owned by _handler now
                 }
@@ -224,17 +241,15 @@ public sealed class ShellPreviewHost : HwndHost
             }
         }
 
+        if (_isDestroyed) return;
         if (_handler == null)
         {
             NotifyFailedOnce();
         }
         else
         {
-            // In case WPF already positioned the host with valid bounds
             TryStartOrResizePreview();
         }
-
-        return new HandleRef(this, _hostHwnd);
     }
 
     protected override void OnWindowPositionChanged(Rect rcBoundingBox)
@@ -359,6 +374,7 @@ public sealed class ShellPreviewHost : HwndHost
 
     protected override void DestroyWindowCore(HandleRef hwnd)
     {
+        _isDestroyed = true;
         CleanupHandler();
         if (_hostHwnd != IntPtr.Zero)
         {

@@ -40,12 +40,15 @@ public partial class QuickSearchWindow : Window
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
-    private readonly List<QuickSearchResultItem> _corpus;
+    private List<QuickSearchResultItem> _corpus;
     private readonly bool _darkTheme;
     private readonly Action<FileEntry, IReadOnlyList<FileEntry>, int, Action<FileEntry>, Action, Action> _onPreviewFile;
     private readonly Action<FileEntry> _onOpenFile;
     private readonly Action<AppShortcutEntry> _onLaunchApp;
     private readonly Action<FileEntry>? _onRecycleFile;
+    private Func<string, int>? _getUsageBoost;
+
+    public bool AllowPermanentClose { get; set; }
 
     private string _activeScope = "ALL";
     private System.Windows.Point _dragStartPoint;
@@ -148,6 +151,87 @@ public partial class QuickSearchWindow : Window
         catch { }
     }
 
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (!AllowPermanentClose)
+        {
+            e.Cancel = true;
+            HideForReuse();
+            return;
+        }
+        CancelDiskSearch();
+        base.OnClosing(e);
+    }
+
+    public void HideForReuse()
+    {
+        if (_isClosing) return;
+        _isClosing = true;
+        CancelDiskSearch();
+        _isPreviewOpen = false;
+        _isContextMenuOpen = false;
+        _currentLocalResults.Clear();
+        _currentDiskResults.Clear();
+        _lastDiskQuery = string.Empty;
+        ResultsListBox.ItemsSource = null;
+        SearchInputBox.Text = string.Empty;
+        SearchHintText.Visibility = Visibility.Visible;
+        try { Hide(); } catch { }
+        _isClosing = false;
+    }
+
+    public void ShowAndFocus(List<QuickSearchResultItem> corpus, Func<string, int>? getUsageBoost)
+    {
+        _corpus = corpus;
+        _getUsageBoost = getUsageBoost;
+        _isClosing = false;
+        _isPreviewOpen = false;
+        _isContextMenuOpen = false;
+        _currentLocalResults.Clear();
+        _currentDiskResults.Clear();
+        _lastDiskQuery = string.Empty;
+
+        _activeScope = "ALL";
+        ScopeAll.IsChecked = true;
+        SearchInputBox.Text = string.Empty;
+        SearchHintText.Visibility = Visibility.Visible;
+
+        RepositionOnCursorMonitor();
+        SystemSearchService.WarmUpWindowsIndexAsync();
+        EngineStatusText.Text = SystemSearchService.GetDefaultEngineStatusLabel();
+        RefreshResults();
+
+        if (!IsVisible) Show();
+        RepositionOnCursorMonitor();
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero) SetForegroundWindow(hwnd);
+        Activate();
+        Keyboard.Focus(SearchInputBox);
+        SearchInputBox.Focus();
+    }
+
+    private void RepositionOnCursorMonitor()
+    {
+        try
+        {
+            var src = PresentationSource.FromVisual(this);
+            if (src?.CompositionTarget != null)
+            {
+                var scr = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+                var waPx = scr.WorkingArea;
+                var fromDev = src.CompositionTarget.TransformFromDevice;
+                var tl = fromDev.Transform(new System.Windows.Point(waPx.Left, waPx.Top));
+                var br = fromDev.Transform(new System.Windows.Point(waPx.Right, waPx.Bottom));
+                Left = tl.X + Math.Max(20, ((br.X - tl.X) - Width) / 2.0);
+                Top = tl.Y + Math.Max(48, (br.Y - tl.Y) * 0.16);
+                return;
+            }
+        }
+        catch { }
+        PositionOnCursorMonitor();
+    }
+
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         SystemSearchService.WarmUpWindowsIndexAsync();
@@ -173,10 +257,15 @@ public partial class QuickSearchWindow : Window
 
     private void SafeClose()
     {
-        if (_isClosing) return;
-        _isClosing = true;
-        CancelDiskSearch();
-        try { Close(); } catch { }
+        if (AllowPermanentClose)
+        {
+            if (_isClosing) return;
+            _isClosing = true;
+            CancelDiskSearch();
+            try { Close(); } catch { }
+            return;
+        }
+        HideForReuse();
     }
 
     private void CancelDiskSearch()
@@ -279,6 +368,10 @@ public partial class QuickSearchWindow : Window
                     {
                         if (item.FileEntry?.IsPinned == true) score += 12;
                         if (item.Scope == "App") score += 6;
+                        if (!string.IsNullOrWhiteSpace(item.FilePath) && _getUsageBoost != null)
+                        {
+                            score += Math.Min(40, _getUsageBoost(item.FilePath));
+                        }
                         item.Score = score;
                         matched.Add(item);
                     }

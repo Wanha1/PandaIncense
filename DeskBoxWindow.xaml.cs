@@ -51,7 +51,9 @@ public partial class DeskBoxWindow : Window
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_NOOWNERZORDER = 0x0200;
     private const uint SWP_ASYNCWINDOWPOS = 0x4000;
+    private static readonly IntPtr HWND_TOPMOST_WIN32 = new(-1);
 
     private const double RolledUpHeight = 38.0;
     private const double TopEdgeStripHeight = 20.0;
@@ -205,7 +207,7 @@ public partial class DeskBoxWindow : Window
 
     public void Reanchor()
     {
-        if (!_isPeeking)
+        if (!_isPeeking && !_windowHelper.IsPeeking)
         {
             _windowHelper.SetDesktopLayerMode();
         }
@@ -369,7 +371,7 @@ public partial class DeskBoxWindow : Window
         BoxConfig.Width = Width;
         if (Height >= 220) BoxConfig.Height = Height;
         _host.SaveConfigDebounced();
-        if (!_isPeeking) _windowHelper.EnsureDesktopBottom();
+        if (!_isPeeking && !_windowHelper.IsPeeking) _windowHelper.EnsureDesktopBottom();
     }
 
     private void StopBoundsAnimation()
@@ -439,6 +441,7 @@ public partial class DeskBoxWindow : Window
         }
 
         uint flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | (moveOnly ? SWP_NOSIZE : 0u);
+        uint topmostFlags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS | (moveOnly ? SWP_NOSIZE : 0u);
 
         void LaunchThread()
         {
@@ -447,6 +450,7 @@ public partial class DeskBoxWindow : Window
             var thread = new Thread(() =>
             {
                 var sw = Stopwatch.StartNew();
+                bool firstFrame = true;
                 while (Volatile.Read(ref _animVersion) == myVersion)
                 {
                     if (DwmFlush() != 0) Thread.Sleep(8);
@@ -460,7 +464,15 @@ public partial class DeskBoxWindow : Window
                     int curW = moveOnly ? 0 : Math.Max(10, (int)Math.Round(fW + (tW - fW) * ease));
                     int curH = moveOnly ? 0 : Math.Max(10, (int)Math.Round(fH + (tH - fH) * ease));
 
-                    SetWindowPos(hwnd, IntPtr.Zero, curX, curY, curW, curH, flags);
+                    if (firstFrame && expanding && isSlidingEdge)
+                    {
+                        SetWindowPos(hwnd, HWND_TOPMOST_WIN32, curX, curY, curW, curH, topmostFlags);
+                        firstFrame = false;
+                    }
+                    else
+                    {
+                        SetWindowPos(hwnd, IntPtr.Zero, curX, curY, curW, curH, flags);
+                    }
                     if (p >= 1.0) break;
                 }
 
@@ -471,6 +483,10 @@ public partial class DeskBoxWindow : Window
                     if (Volatile.Read(ref _animVersion) != myVersion) return;
 
                     ApplyBoundsAtomic(toLeft, toTop, toWidth, toHeight, moveOnly);
+                    if (expanding && isSlidingEdge)
+                    {
+                        _windowHelper.EnsureTopmostIfPeeking();
+                    }
                     Left = toLeft;
                     Top = toTop;
                     if (!moveOnly)
@@ -537,7 +553,7 @@ public partial class DeskBoxWindow : Window
         ApplyVisualBoundsFromConfig();
         UpdateHeaderBadges();
         ApplyLockState(_host.IsLayoutLocked);
-        if (!_isPeeking) _windowHelper.EnsureDesktopBottom();
+        if (!_isPeeking && !_windowHelper.IsPeeking) _windowHelper.EnsureDesktopBottom();
     }
 
     public void UpdateData(List<FileEntry> entries)
@@ -1058,7 +1074,11 @@ public partial class DeskBoxWindow : Window
                 startLeft, startTop, targetW, targetH,
                 targetLeft, targetTop, targetW, targetH,
                 ExpandAnimMs, moveOnly: true, expanding: true, isSlidingEdge: true,
-                onCompleted: UpdateResizeGrips,
+                onCompleted: () =>
+                {
+                    if (!_isEdgeHidden) _windowHelper.EnsureTopmostIfPeeking();
+                    UpdateResizeGrips();
+                },
                 deferStartUntilRendered: needPrep);
         }
         else
@@ -1082,6 +1102,7 @@ public partial class DeskBoxWindow : Window
             {
                 _isApplyingBounds = false;
             }
+            if (!_isEdgeHidden) _windowHelper.EnsureTopmostIfPeeking();
             UpdateResizeGrips();
         }
 
@@ -1369,7 +1390,7 @@ public partial class DeskBoxWindow : Window
         }
 
         _host.SaveConfigDebounced();
-        if (!_isPeeking) _windowHelper.EnsureDesktopBottom();
+        if (!_isPeeking && !_windowHelper.IsPeeking) _windowHelper.EnsureDesktopBottom();
     }
 
     private (double Left, double Top) ComputeMagneticSnap(double l, double t, double w, double h)
@@ -2152,33 +2173,41 @@ public partial class DeskBoxWindow : Window
 
     private async void PluginPromoActionBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_promoIsOpenWinSettingsMode)
+        try
         {
-            SystemSearchService.OpenWindowsSearchSettings();
-            FooterHint.Text = "已打开系统「搜索 Windows」设置，选择「增强」即可免费索引全盘";
-            return;
-        }
-
-        if (_promoIsLaunchMode && !string.IsNullOrWhiteSpace(_promoEverythingExe))
-        {
-            bool launched = PluginManagerService.LaunchEverythingBackground(_promoEverythingExe);
-            PluginPromoBar.Visibility = Visibility.Collapsed;
-            PluginPromoAltBtn.Visibility = Visibility.Collapsed;
-            if (!HasActiveSearchQuery)
+            if (_promoIsOpenWinSettingsMode)
             {
-                FilterChipsRow.Visibility = Visibility.Visible;
-                CountBadgeText.Text = _itemsCache.Count.ToString();
+                SystemSearchService.OpenWindowsSearchSettings();
+                FooterHint.Text = "已打开系统「搜索 Windows」设置，选择「增强」即可免费索引全盘";
+                return;
             }
-            FooterHint.Text = launched ? "已后台启动 Everything，稍等 1 秒再搜即享毫秒全盘" : "启动 Everything 失败，请在设置中检查";
-            return;
-        }
 
-        await InstallEverythingFromPromoBarAsync();
+            if (_promoIsLaunchMode && !string.IsNullOrWhiteSpace(_promoEverythingExe))
+            {
+                bool launched = PluginManagerService.LaunchEverythingBackground(_promoEverythingExe);
+                PluginPromoBar.Visibility = Visibility.Collapsed;
+                PluginPromoAltBtn.Visibility = Visibility.Collapsed;
+                if (!HasActiveSearchQuery)
+                {
+                    FilterChipsRow.Visibility = Visibility.Visible;
+                    CountBadgeText.Text = _itemsCache.Count.ToString();
+                }
+                FooterHint.Text = launched ? "已后台启动 Everything，稍等 1 秒再搜即享毫秒全盘" : "启动 Everything 失败，请在设置中检查";
+                return;
+            }
+
+            await InstallEverythingFromPromoBarAsync();
+        }
+        catch { }
     }
 
     private async void PluginPromoAltBtn_Click(object sender, RoutedEventArgs e)
     {
-        await InstallEverythingFromPromoBarAsync();
+        try
+        {
+            await InstallEverythingFromPromoBarAsync();
+        }
+        catch { }
     }
 
     private async Task InstallEverythingFromPromoBarAsync()
@@ -2765,76 +2794,90 @@ public partial class DeskBoxWindow : Window
         if (string.IsNullOrWhiteSpace(destDir) || !Directory.Exists(destDir)) return;
 
         bool moveMode = (e.KeyStates & System.Windows.DragDropKeyStates.ShiftKey) != 0;
-        int done = 0;
-        foreach (var src in items)
-        {
-            if (string.IsNullOrWhiteSpace(src)) continue;
-            bool isFile = File.Exists(src);
-            bool isDir = Directory.Exists(src);
-            if (!isFile && !isDir) continue;
-            try
-            {
-                string name = Path.GetFileName(src.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                if (string.IsNullOrWhiteSpace(name)) continue;
-                var dest = Path.Combine(destDir, name);
-                if (string.Equals(Path.GetFullPath(src), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase)) continue;
+        var itemsCopy = items.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
+        if (itemsCopy.Length == 0) return;
 
-                if (isFile)
+        FooterHint.Text = moveMode ? $"正在移动 {itemsCopy.Length} 项到此格子..." : $"正在复制 {itemsCopy.Length} 项到此格子...";
+
+        _ = Task.Run(() =>
+        {
+            int done = 0;
+            foreach (var src in itemsCopy)
+            {
+                bool isFile = File.Exists(src);
+                bool isDir = Directory.Exists(src);
+                if (!isFile && !isDir) continue;
+                try
                 {
-                    if (File.Exists(dest))
+                    string name = Path.GetFileName(src.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    var dest = Path.Combine(destDir, name);
+                    if (string.Equals(Path.GetFullPath(src), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase)) continue;
+
+                    if (isFile)
                     {
-                        dest = Path.Combine(destDir, $"{Path.GetFileNameWithoutExtension(name)}_{DateTime.Now:HHmmss}{Path.GetExtension(name)}");
-                    }
-                    if (moveMode)
-                    {
-                        try { File.Move(src, dest); }
-                        catch
+                        if (File.Exists(dest))
+                        {
+                            dest = Path.Combine(destDir, $"{Path.GetFileNameWithoutExtension(name)}_{DateTime.Now:HHmmss}{Path.GetExtension(name)}");
+                        }
+                        if (moveMode)
+                        {
+                            try { File.Move(src, dest); }
+                            catch
+                            {
+                                File.Copy(src, dest);
+                                File.Delete(src);
+                            }
+                        }
+                        else
                         {
                             File.Copy(src, dest);
-                            File.Delete(src);
                         }
+                        done++;
                     }
-                    else
+                    else if (isDir && !Path.GetFullPath(dest).StartsWith(Path.GetFullPath(src) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                     {
-                        File.Copy(src, dest);
-                    }
-                    done++;
-                }
-                else if (isDir && !Path.GetFullPath(dest).StartsWith(Path.GetFullPath(src) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (Directory.Exists(dest))
-                    {
-                        dest = Path.Combine(destDir, $"{name}_{DateTime.Now:HHmmss}");
-                    }
-                    if (moveMode)
-                    {
-                        try
+                        if (Directory.Exists(dest))
                         {
-                            Directory.Move(src, dest);
+                            dest = Path.Combine(destDir, $"{name}_{DateTime.Now:HHmmss}");
                         }
-                        catch (IOException)
+                        if (moveMode)
                         {
-                            // Cross-volume directory move fallback
+                            try
+                            {
+                                Directory.Move(src, dest);
+                            }
+                            catch (IOException)
+                            {
+                                CopyDirectoryRecursive(src, dest);
+                                Directory.Delete(src, recursive: true);
+                            }
+                            done++;
+                        }
+                        else
+                        {
                             CopyDirectoryRecursive(src, dest);
-                            Directory.Delete(src, recursive: true);
+                            done++;
                         }
-                        done++;
-                    }
-                    else
-                    {
-                        CopyDirectoryRecursive(src, dest);
-                        done++;
                     }
                 }
+                catch { }
             }
-            catch { }
-        }
-        if (done > 0)
-        {
-            FooterHint.Text = moveMode ? $"已移动 {done} 项到此格子" : $"已复制 {done} 项到此格子";
-            if (BoxConfig.Kind == "Folder") RefreshCustomFolderData();
-            else _host.RefreshAllDataPublic();
-        }
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (done > 0)
+                {
+                    FooterHint.Text = moveMode ? $"已移动 {done} 项到此格子" : $"已复制 {done} 项到此格子";
+                    if (BoxConfig.Kind == "Folder") RefreshCustomFolderData();
+                    else _host.RefreshAllDataPublic();
+                }
+                else
+                {
+                    FooterHint.Text = moveMode ? "未移动任何文件" : "未复制任何文件";
+                }
+            });
+        });
     }
 
     private static void CopyDirectoryRecursive(string srcDir, string destDir)

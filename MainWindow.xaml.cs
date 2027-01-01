@@ -67,6 +67,10 @@ public partial class MainWindow : Window
     private long _lastPreviewClosedBySpaceTick;
     private string? _lastPreviewClosedBySpacePath;
     private QuickSearchWindow? _quickSearchWindow;
+    private List<QuickSearchResultItem> _cachedStartMenuItems = new();
+    private DateTime _cachedStartMenuItemsUtc = DateTime.MinValue;
+    private bool _cachedStartMenuDarkTheme;
+    private int _startMenuWarmInFlight;
     private RulesManagerWindow? _rulesManagerWindow;
     private List<AppShortcutEntry> _shortcutsCache = new();
     private readonly List<DeskBoxWindow> _boxWindows = new();
@@ -378,6 +382,16 @@ public partial class MainWindow : Window
             foreach (var fe in pinned) fe.RefreshThemeBindings();
         }
         foreach (var b in _boxWindows) b.RefreshBackdrop();
+
+        // Destroy singleton QuickSearchWindow on theme change so next open picks up new brushes & icons
+        if (_quickSearchWindow != null)
+        {
+            _quickSearchWindow.AllowPermanentClose = true;
+            try { _quickSearchWindow.Close(); } catch { }
+            _quickSearchWindow = null;
+        }
+        _cachedStartMenuItemsUtc = DateTime.MinValue;
+        WarmUpStartMenuAppsCacheAsync(force: true);
     }
 
     private void ApplyFontSizeResource(double size)
@@ -853,6 +867,13 @@ public partial class MainWindow : Window
 
         // Auto-heal registry auto-start path if the user moved the single-file EXE to another folder
         AppConfigService.SyncAutoStartPathIfEnabled();
+
+        // Quietly warm up Start Menu app icons in the background so Alt+Space opens in <10ms
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(1800);
+            if (!_isExiting) WarmUpStartMenuAppsCacheAsync();
+        });
 
         // Low-priority daily silent GitHub release check (balloon notification only, zero auto-install)
         if (_config.AutoCheckUpdates && !string.Equals(_config.LastUpdateCheckDate, DateTime.Now.ToString("yyyy-MM-dd"), StringComparison.Ordinal))
@@ -1782,6 +1803,7 @@ public partial class MainWindow : Window
 
         if (_quickSearchWindow != null)
         {
+            _quickSearchWindow.AllowPermanentClose = true;
             try { _quickSearchWindow.Close(); } catch { }
             _quickSearchWindow = null;
         }
@@ -3971,12 +3993,76 @@ public partial class MainWindow : Window
 
     // === v3.7.0: Global Unified Quick Search ===
 
+    private void WarmUpStartMenuAppsCacheAsync(bool force = false)
+    {
+        bool dark = _isDarkTheme;
+        if (!force &&
+            _cachedStartMenuItems.Count > 0 &&
+            _cachedStartMenuDarkTheme == dark &&
+            (DateTime.UtcNow - _cachedStartMenuItemsUtc) < TimeSpan.FromMinutes(5))
+        {
+            return;
+        }
+        if (Interlocked.CompareExchange(ref _startMenuWarmInFlight, 1, 0) != 0) return;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                static SolidColorBrush MakeBrush(string hex)
+                {
+                    var b = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
+                    b.Freeze();
+                    return b;
+                }
+                var startBg = MakeBrush(dark ? "#2B6366F1" : "#1C4F46E5");
+                var startFg = MakeBrush(dark ? "#A5B4FC" : "#4338CA");
+
+                var hits = SystemSearchService.GetStartMenuApps(forceRefresh: force);
+                var items = new List<QuickSearchResultItem>(hits.Count);
+                foreach (var sm in hits)
+                {
+                    var icon = IconHelper.GetIcon(sm.FullPath, isDirectory: false, 24);
+                    items.Add(new QuickSearchResultItem
+                    {
+                        Key = sm.FullPath,
+                        Title = sm.DisplayName,
+                        Subtitle = string.IsNullOrWhiteSpace(sm.FolderLabel) ? sm.FullPath : $"{sm.FolderLabel}  ·  开始菜单",
+                        BadgeText = "开始菜单",
+                        BadgeBg = startBg,
+                        BadgeFg = startFg,
+                        Icon = icon,
+                        Scope = "App",
+                        FilePath = sm.FullPath,
+                        AppEntry = new AppShortcutEntry
+                        {
+                            DisplayName = sm.DisplayName,
+                            FullPath = sm.FullPath,
+                            Category = "常用",
+                            Icon = icon
+                        },
+                        SortTime = DateTime.MinValue
+                    });
+                }
+
+                _cachedStartMenuItems = items;
+                _cachedStartMenuDarkTheme = dark;
+                _cachedStartMenuItemsUtc = DateTime.UtcNow;
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _startMenuWarmInFlight, 0);
+            }
+        });
+    }
+
     public void ToggleQuickSearchWindow()
     {
-        if (_quickSearchWindow != null && _quickSearchWindow.IsLoaded)
+        if (_quickSearchWindow != null && _quickSearchWindow.IsVisible)
         {
-            try { _quickSearchWindow.Close(); } catch { }
-            _quickSearchWindow = null;
+            _quickSearchWindow.HideForReuse();
+            ScheduleMemoryTrim(2200);
             return;
         }
 
@@ -3986,21 +4072,24 @@ public partial class MainWindow : Window
         }
 
         var corpus = BuildQuickSearchCorpus();
-        var win = new QuickSearchWindow(
-            corpus,
-            _isDarkTheme,
-            (fe, siblings, idx, onNav, onReturnFocus, onPreviewClosed) =>
-                QuickPreviewEntry(fe, siblings, idx, onNav, onReturnFocus, onPreviewClosed),
-            OpenEntry,
-            LaunchAppShortcut,
-            fe => RecycleEntries(new List<FileEntry> { fe }));
-        win.Closed += (_, _) =>
+        if (_quickSearchWindow == null)
         {
-            if (ReferenceEquals(_quickSearchWindow, win)) _quickSearchWindow = null;
-            ScheduleMemoryTrim(2200);
-        };
-        _quickSearchWindow = win;
-        win.Show();
+            var win = new QuickSearchWindow(
+                corpus,
+                _isDarkTheme,
+                (fe, siblings, idx, onNav, onReturnFocus, onPreviewClosed) =>
+                    QuickPreviewEntry(fe, siblings, idx, onNav, onReturnFocus, onPreviewClosed),
+                OpenEntry,
+                LaunchAppShortcut,
+                fe => RecycleEntries(new List<FileEntry> { fe }));
+            win.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_quickSearchWindow, win)) _quickSearchWindow = null;
+            };
+            _quickSearchWindow = win;
+        }
+
+        _quickSearchWindow.ShowAndFocus(corpus, GetUsageBoostScore);
     }
 
     private List<QuickSearchResultItem> BuildQuickSearchCorpus()
@@ -4039,37 +4128,17 @@ public partial class MainWindow : Window
             });
         }
 
-        // 1b. Start Menu installed apps (so "软件" scope covers all installed programs)
-        var startBg = MakeBrush(_isDarkTheme ? "#2B6366F1" : "#1C4F46E5");
-        var startFg = MakeBrush(_isDarkTheme ? "#A5B4FC" : "#4338CA");
+        // 1b. Pre-warmed Start Menu installed apps (ZERO sync icon extraction on UI thread!)
         var seenAppTitles = new HashSet<string>(
             list.Where(x => x.Scope == "App").Select(x => x.Title),
             StringComparer.OrdinalIgnoreCase);
-        foreach (var sm in SystemSearchService.GetStartMenuApps())
+        var smSnapshot = _cachedStartMenuItems;
+        foreach (var smItem in smSnapshot)
         {
-            if (!seen.Add(sm.FullPath) || !seenAppTitles.Add(sm.DisplayName)) continue;
-            var icon = IconHelper.GetIcon(sm.FullPath, isDirectory: false, 24);
-            list.Add(new QuickSearchResultItem
-            {
-                Key = sm.FullPath,
-                Title = sm.DisplayName,
-                Subtitle = string.IsNullOrWhiteSpace(sm.FolderLabel) ? sm.FullPath : $"{sm.FolderLabel}  ·  开始菜单",
-                BadgeText = "开始菜单",
-                BadgeBg = startBg,
-                BadgeFg = startFg,
-                Icon = icon,
-                Scope = "App",
-                FilePath = sm.FullPath,
-                AppEntry = new AppShortcutEntry
-                {
-                    DisplayName = sm.DisplayName,
-                    FullPath = sm.FullPath,
-                    Category = "常用",
-                    Icon = icon
-                },
-                SortTime = DateTime.MinValue
-            });
+            if (!seen.Add(smItem.FilePath) || !seenAppTitles.Add(smItem.Title)) continue;
+            list.Add(smItem);
         }
+        WarmUpStartMenuAppsCacheAsync();
 
         void AddFiles(IEnumerable<FileEntry> entries, string scope)
         {
@@ -4106,11 +4175,10 @@ public partial class MainWindow : Window
             }
         }
 
-        // Pinned items that might live outside standard buckets
-        if (_config.PinnedPaths.Count > 0)
+        // Include already-loaded pinned items from memory (avoid sync disk I/O on hotkey open)
+        if (_config.PinnedPaths.Count > 0 && PinnedListBox.ItemsSource is IEnumerable<FileEntry> loadedPins)
         {
-            var pinned = _aggregator.LoadPinnedEntries(_config.PinnedPaths);
-            AddFiles(pinned, "Recent");
+            AddFiles(loadedPins, "Recent");
         }
 
         return list;

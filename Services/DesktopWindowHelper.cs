@@ -44,6 +44,7 @@ public class DesktopWindowHelper : IDisposable
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_SHOWWINDOW = 0x0040;
+    private const uint SWP_NOOWNERZORDER = 0x0200;
 
     private const int WH_MOUSE_LL = 14;
     private const int WH_KEYBOARD_LL = 13;
@@ -642,8 +643,18 @@ public class DesktopWindowHelper : IDisposable
         if (_hwnd == IntPtr.Zero) return;
 
         SetWindowLongPtr64(_hwnd, GWLP_HWNDPARENT, IntPtr.Zero);
+        _window.Topmost = false;
         _window.Topmost = true;
-        SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    }
+
+    public void EnsureTopmostIfPeeking()
+    {
+        if (!IsPeeking || _hwnd == IntPtr.Zero) return;
+        SetWindowLongPtr64(_hwnd, GWLP_HWNDPARENT, IntPtr.Zero);
+        SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 
     public void SetPeekTopmostMode()
