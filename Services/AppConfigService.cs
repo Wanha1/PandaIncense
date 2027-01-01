@@ -73,6 +73,10 @@ public class WorkbenchConfig
     // v3.8.0 免费全盘搜索快捷键开关（方便 Listary/PowerToys 付费用户关闭防冲突）
     public bool EnableQuickSearchHotkey { get; set; } = true;
 
+    // v3.8.1 浮动弹窗（融合壁纸中心 / 设置）自定义记忆尺寸
+    public double? FloatingDrawerWidth { get; set; }
+    public double? FloatingDrawerHeight { get; set; }
+
     [JsonIgnore]
     public bool IsFirstLaunch { get; set; }
 }
@@ -104,6 +108,8 @@ public static class AppConfigService
         cfg.Boxes ??= new List<DeskBoxConfig>();
         if (string.IsNullOrWhiteSpace(cfg.ThemeMode)) cfg.ThemeMode = "Auto";
         if (cfg.WindowWidth is < 340 or > 720) cfg.WindowWidth = 436;
+        if (cfg.FloatingDrawerWidth.HasValue) cfg.FloatingDrawerWidth = Math.Clamp(cfg.FloatingDrawerWidth.Value, 420, 1200);
+        if (cfg.FloatingDrawerHeight.HasValue) cfg.FloatingDrawerHeight = Math.Clamp(cfg.FloatingDrawerHeight.Value, 420, 1200);
         cfg.GlassOpacity = Math.Clamp(cfg.GlassOpacity, 0.10, 0.90);
         cfg.FontSizeBase = Math.Clamp(cfg.FontSizeBase, 11.0, 14.5);
         if (cfg.ArchiveStaleDays is < 7 or > 365) cfg.ArchiveStaleDays = 60;

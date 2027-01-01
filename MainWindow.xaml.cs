@@ -1241,10 +1241,18 @@ public partial class MainWindow : Window
             Grid.SetRow(SettingsDrawer, 0);
             Grid.SetRowSpan(SettingsDrawer, 7);
             UpdateMainResizeGrips();
-            Width = 482;
-            Height = Math.Min(740, wa.Height - 50);
-            Left = wa.Left + (wa.Width - Width) / 2.0;
-            Top = wa.Top + (wa.Height - Height) / 2.0;
+            double defaultW = Math.Min(540.0, Math.Max(420.0, wa.Width - 36));
+            double defaultH = Math.Min(740.0, Math.Max(440.0, wa.Height - 50));
+            double targetW = _config.FloatingDrawerWidth.HasValue
+                ? Math.Clamp(_config.FloatingDrawerWidth.Value, 420.0, Math.Min(1180.0, Math.Max(480.0, wa.Width - 36)))
+                : defaultW;
+            double targetH = _config.FloatingDrawerHeight.HasValue
+                ? Math.Clamp(_config.FloatingDrawerHeight.Value, 420.0, Math.Max(440.0, wa.Height - 28))
+                : defaultH;
+            Width = targetW;
+            Height = targetH;
+            Left = wa.Left + Math.Max(8, (wa.Width - Width) / 2.0);
+            Top = wa.Top + Math.Max(8, (wa.Height - Height) / 2.0);
             Show();
             EnsureBackdropApplied();
             BackdropHelper.SetBlurEnabled(this, true);
@@ -1444,37 +1452,57 @@ public partial class MainWindow : Window
 
     private void UpdateMainResizeGrips()
     {
-        bool canResize = !_config.MultiBoxMode && !_isShowingFloatingDrawer && !_config.IsCollapsed && !_isEdgeRolledUp;
+        bool canResize = (!_config.MultiBoxMode && !_config.IsCollapsed && !_isEdgeRolledUp)
+                         || (_config.MultiBoxMode && _isShowingFloatingDrawer);
         MainResizeGripsLayer.Visibility = canResize ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void MainResizeThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
-        if (_config.MultiBoxMode || _isShowingFloatingDrawer || _config.IsCollapsed || _isEdgeRolledUp) return;
+        bool isFloating = _config.MultiBoxMode && _isShowingFloatingDrawer;
+        bool isLegacy = !_config.MultiBoxMode && !_config.IsCollapsed && !_isEdgeRolledUp;
+        if (!isFloating && !isLegacy) return;
         if (sender is not Thumb thumb || thumb.Tag is not string dir) return;
 
         var wa = GetCurrentWorkAreaDips();
-        const double minW = 340.0;
-        const double minH = 420.0;
+        double minW = isFloating ? 420.0 : 340.0;
+        double maxW = isFloating ? Math.Min(1180.0, Math.Max(480.0, wa.Width - 36)) : 720.0;
+        double minH = 420.0;
+        double maxH = isFloating ? Math.Max(440.0, wa.Height - 28) : Math.Max(420.0, wa.Height - 20);
+
         if (dir.Contains('R'))
         {
-            Width = Math.Clamp(Width + e.HorizontalChange, minW, Math.Min(720, wa.Right - Left));
+            Width = Math.Clamp(Width + e.HorizontalChange, minW, Math.Min(maxW, wa.Right - Left));
         }
         if (dir.Contains('L'))
         {
             double right = Left + Width;
-            double nextW = Math.Clamp(Width - e.HorizontalChange, minW, Math.Min(720, right - wa.Left));
+            double nextW = Math.Clamp(Width - e.HorizontalChange, minW, Math.Min(maxW, right - wa.Left));
             Left = right - nextW;
             Width = nextW;
         }
         if (dir.Contains('B'))
         {
-            Height = Math.Clamp(Height + e.VerticalChange, minH, Math.Max(minH, wa.Bottom - Top));
+            Height = Math.Clamp(Height + e.VerticalChange, minH, Math.Min(maxH, wa.Bottom - Top));
+        }
+        if (dir.Contains('T'))
+        {
+            double bottom = Top + Height;
+            double nextH = Math.Clamp(Height - e.VerticalChange, minH, Math.Min(maxH, bottom - wa.Top));
+            Top = bottom - nextH;
+            Height = nextH;
         }
     }
 
     private void MainResizeThumb_DragCompleted(object sender, DragCompletedEventArgs e)
     {
+        if (_config.MultiBoxMode && _isShowingFloatingDrawer)
+        {
+            _config.FloatingDrawerWidth = Math.Round(Width, 1);
+            _config.FloatingDrawerHeight = Math.Round(Height, 1);
+            AppConfigService.Save(_config);
+            return;
+        }
         SaveWindowGeometry();
     }
 
@@ -2131,14 +2159,34 @@ public partial class MainWindow : Window
             "SingleWindow" => "旧版单窗口模式",
             _ => "顶部多窗口并排"
         };
+        string wpSourceLabel = _config.WallpaperSourceMode switch
+        {
+            "Bing" => "Bing 每日",
+            "Insider" => "Win 内测",
+            "Local" => "本地目录",
+            "Favorites" => "收藏壁纸",
+            _ => "三源融合"
+        };
+        string wpAutoLabel = _config.WallpaperAutoMode switch
+        {
+            "Daily" => "每天轮换",
+            "Every6Hours" => "每 6 小时轮换",
+            "Hourly" => "每小时轮换",
+            _ => "手动切换"
+        };
+        string wxLine = HasWxWork
+            ? $"企微缓存：已接入（账号 {_aggregator.ActiveWxWorkAccountLabel}）\n"
+            : "";
+
         return
-            $"版本：{AppInfo.AppName} {AppInfo.Version}（{AppInfo.AppEnglishName} · 165Hz 隐身抽屉）\n" +
-            $"原生桌面分栏：{(_config.NativeSplitDesktop ? "已开启（左软件↓→ · 右文件↓← · 新文件自动归位）" : "已关闭")}\n" +
-            $"内置壁纸引擎：{(_config.WallpaperFeatureEnabled ? $"已启用（{_config.WallpaperSourceMode} / {_config.WallpaperAutoMode}）" : "已关闭（零后台占用）")}\n" +
+            $"软件版本：{AppInfo.AppName} {AppInfo.Version}（{AppInfo.AppEnglishName}）\n" +
+            $"原生分栏：{(_config.NativeSplitDesktop ? "已开启（左软件↓→ · 右文件↓← · 新文件自动归位）" : "已关闭")}\n" +
             $"当前布局：{layoutLabel}（{(_config.MultiBoxMode ? $"{_boxWindows.Count} 个独立抽屉" : "单窗口模式")}）\n" +
+            $"全盘搜索：{SystemSearchService.GetDefaultEngineStatusLabel()}\n" +
+            $"壁纸引擎：{(_config.WallpaperFeatureEnabled ? $"已启用（{wpSourceLabel} · {wpAutoLabel}）" : "已关闭（零后台占用）")}\n" +
             $"快捷键：搜索 {_windowHelper.SearchHotkeyLabel} · 重排 {_windowHelper.ReorderHotkeyLabel} · 呼出 {_windowHelper.ActiveHotkeyLabel}\n" +
-            $"企微活跃账号：{_aggregator.ActiveWxWorkAccountLabel}\n" +
-            $"运行权限：{(_isElevated ? "管理员 (可能拦截拖拽发企微)" : "标准用户 (正常，拖拽发企微畅通)")}";
+            wxLine +
+            $"运行环境：.NET 10 LTS · {(_isElevated ? "管理员（可能拦截拖拽发企微）" : "标准用户（拖拽发微信/企微畅通）")}";
     }
 
     private void EnsureExpandedVisible()
@@ -3651,10 +3699,30 @@ public partial class MainWindow : Window
 
     private void FloatingDrawerHeader_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Pressed && _config.MultiBoxMode && _isShowingFloatingDrawer)
+        if (e.LeftButton != MouseButtonState.Pressed || !_config.MultiBoxMode || !_isShowingFloatingDrawer) return;
+        // Skip drags/double-clicks originating from header buttons or checkboxes
+        var dep = e.OriginalSource as DependencyObject;
+        while (dep != null)
         {
-            try { DragMove(); } catch { }
+            if (dep is System.Windows.Controls.Primitives.ButtonBase) return;
+            dep = VisualTreeHelper.GetParent(dep);
         }
+
+        if (e.ClickCount == 2)
+        {
+            var wa = GetCurrentWorkAreaDips();
+            Width = Math.Min(540.0, Math.Max(420.0, wa.Width - 36));
+            Height = Math.Min(740.0, Math.Max(440.0, wa.Height - 50));
+            Left = wa.Left + Math.Max(8, (wa.Width - Width) / 2.0);
+            Top = wa.Top + Math.Max(8, (wa.Height - Height) / 2.0);
+            _config.FloatingDrawerWidth = null;
+            _config.FloatingDrawerHeight = null;
+            AppConfigService.Save(_config);
+            e.Handled = true;
+            return;
+        }
+
+        try { DragMove(); } catch { }
     }
 
     private void ReorderNativeDesktop_Click(object sender, RoutedEventArgs e)
