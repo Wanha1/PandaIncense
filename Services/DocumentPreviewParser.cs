@@ -4,7 +4,10 @@ using System.Formats.Tar;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Documents;
@@ -24,6 +27,11 @@ public sealed record ExcelWorkbookPreview(List<ExcelSheetPreview> Sheets, int Ac
 /// </summary>
 public static class DocumentPreviewParser
 {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MultiByteToWideChar(uint codePage, uint dwFlags, byte[] lpMultiByteStr, int cbMultiByte, char[]? lpWideCharStr, int cchWideChar);
+
+    private const uint CP_ACP = 0;
+
     private static readonly XNamespace NsSpreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly XNamespace NsRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     private static readonly XNamespace NsWord = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -937,7 +945,7 @@ public static class DocumentPreviewParser
             var (ok, output) = RunExternalArchiveList(sysTar, $"-tvf \"{path}\"", timeoutMs: 4500);
             if (ok && !string.IsNullOrWhiteSpace(output))
             {
-                return FormatExternalListing("系统内置 libarchive 目录", output, maxEntries);
+                return FormatExternalListing("压缩包内容清单", output, maxEntries);
             }
         }
 
@@ -1065,8 +1073,8 @@ public static class DocumentPreviewParser
 
         if (sb.Length < 12) return string.Empty;
 
-        return "【二进制文档应急正文速览】\n" +
-               "（未检测到系统原版预览器，以下为安全提取的可读文本；按 Enter 用默认软件打开）\n" +
+        return "【文档文字速览（兼容模式）】\n" +
+               "（已自动提取文档内可读文字；按 Enter 用默认软件完整打开）\n" +
                new string('─', 64) + "\n" +
                sb.ToString();
     }
@@ -1110,5 +1118,545 @@ public static class DocumentPreviewParser
             sb.AppendLine($"\n... 其余 {dirs.Count + files.Count - maxEntries} 项已省略");
         }
         return sb.ToString();
+    }
+
+    // === v3.12.0: Smart text decode + CSV/TSV table + XMind + EML + Markdown HTML ===
+
+    private static string ReadTextSmart(string path, int maxBytes = 256 * 1024)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        int toRead = (int)Math.Min(fs.Length, maxBytes);
+        var buf = new byte[toRead];
+        int n = fs.Read(buf, 0, toRead);
+        return DecodeTextSmart(buf, n);
+    }
+
+    private static string DecodeTextSmart(byte[] buf, int count)
+    {
+        if (count <= 0) return string.Empty;
+        if (count >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF)
+            return Encoding.UTF8.GetString(buf, 3, count - 3);
+        if (count >= 2 && buf[0] == 0xFF && buf[1] == 0xFE)
+            return Encoding.Unicode.GetString(buf, 2, count - 2);
+        if (count >= 2 && buf[0] == 0xFE && buf[1] == 0xFF)
+            return Encoding.BigEndianUnicode.GetString(buf, 2, count - 2);
+
+        try
+        {
+            return new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(buf, 0, count);
+        }
+        catch (DecoderFallbackException)
+        {
+            try
+            {
+                int charLen = MultiByteToWideChar(CP_ACP, 0, buf, count, null, 0);
+                if (charLen > 0)
+                {
+                    var chars = new char[charLen];
+                    MultiByteToWideChar(CP_ACP, 0, buf, count, chars, charLen);
+                    return new string(chars);
+                }
+            }
+            catch { }
+            return Encoding.UTF8.GetString(buf, 0, count);
+        }
+    }
+
+    public static ExcelWorkbookPreview ParseCsvAsExcelWorkbook(string path, int maxRows = 300, int maxCols = 40)
+    {
+        string ext = (Path.GetExtension(path) ?? string.Empty).ToLowerInvariant();
+        string raw = ReadTextSmart(path, 2 * 1024 * 1024);
+        string firstLine = raw.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+
+        char delim = ext == ".tsv" ? '\t' : DetectCsvDelimiter(firstLine);
+        var rows = ParseRfc4180Csv(raw, delim, maxRows + 1, maxCols, out bool truncated);
+
+        var dt = new DataTable(Path.GetFileName(path));
+        if (rows.Count == 0)
+        {
+            dt.Columns.Add("内容", typeof(string));
+            return new ExcelWorkbookPreview(new List<ExcelSheetPreview> { new("表格", dt, false) }, 0);
+        }
+
+        int colCount = Math.Clamp(rows.Max(r => r.Count), 1, maxCols);
+        var headerRow = rows[0];
+        var usedHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int c = 0; c < colCount; c++)
+        {
+            string h = c < headerRow.Count ? headerRow[c].Trim() : string.Empty;
+            if (string.IsNullOrEmpty(h)) h = ColumnIndexToName(c);
+            string unique = h;
+            int dup = 2;
+            while (!usedHeaders.Add(unique)) unique = $"{h}_{dup++}";
+            dt.Columns.Add(unique, typeof(string));
+        }
+
+        for (int r = 1; r < rows.Count; r++)
+        {
+            var dr = dt.NewRow();
+            var src = rows[r];
+            for (int c = 0; c < colCount; c++)
+            {
+                dr[c] = c < src.Count ? src[c] : string.Empty;
+            }
+            dt.Rows.Add(dr);
+        }
+
+        string sheetLabel = ext == ".tsv" ? "TSV 表格" : "CSV 表格";
+        return new ExcelWorkbookPreview(new List<ExcelSheetPreview> { new(sheetLabel, dt, truncated) }, 0);
+    }
+
+    private static char DetectCsvDelimiter(string line)
+    {
+        int commas = line.Count(c => c == ',');
+        int semis = line.Count(c => c == ';');
+        int tabs = line.Count(c => c == '\t');
+        if (tabs > commas && tabs > semis) return '\t';
+        if (semis > commas && semis > 0) return ';';
+        return ',';
+    }
+
+    private static List<List<string>> ParseRfc4180Csv(string text, char delim, int maxRows, int maxCols, out bool truncated)
+    {
+        var rows = new List<List<string>>();
+        var curRow = new List<string>();
+        var curField = new StringBuilder();
+        bool inQuotes = false;
+        truncated = false;
+
+        for (int i = 0; i < text.Length; i++)
+        {
+            char ch = text[i];
+            if (inQuotes)
+            {
+                if (ch == '"')
+                {
+                    if (i + 1 < text.Length && text[i + 1] == '"')
+                    {
+                        curField.Append('"');
+                        i++;
+                    }
+                    else
+                    {
+                        inQuotes = false;
+                    }
+                }
+                else
+                {
+                    curField.Append(ch);
+                }
+                continue;
+            }
+
+            if (ch == '"' && curField.Length == 0)
+            {
+                inQuotes = true;
+            }
+            else if (ch == delim)
+            {
+                if (curRow.Count < maxCols) curRow.Add(curField.ToString());
+                else truncated = true;
+                curField.Clear();
+            }
+            else if (ch == '\r' || ch == '\n')
+            {
+                if (ch == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
+                if (curRow.Count < maxCols) curRow.Add(curField.ToString());
+                curField.Clear();
+                if (curRow.Any(s => s.Length > 0))
+                {
+                    rows.Add(curRow);
+                    if (rows.Count >= maxRows)
+                    {
+                        truncated = i < text.Length - 1;
+                        return rows;
+                    }
+                }
+                curRow = new List<string>();
+            }
+            else
+            {
+                curField.Append(ch);
+            }
+        }
+
+        if (curField.Length > 0 || curRow.Count > 0)
+        {
+            if (curRow.Count < maxCols) curRow.Add(curField.ToString());
+            if (curRow.Any(s => s.Length > 0)) rows.Add(curRow);
+        }
+        return rows;
+    }
+
+    public static BitmapImage? TryExtractXMindPreviewImage(string path)
+    {
+        string[] candidates =
+        {
+            "Thumbnails/thumbnail.png",
+            "Thumbnails/thumbnail.jpg",
+            "thumbnail.png"
+        };
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
+            foreach (var name in candidates)
+            {
+                var bmp = TryLoadZipImage(zip, name, decodeWidth: 1600, maxBytes: 12 * 1024 * 1024);
+                if (bmp != null) return bmp;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    public static string ParseXMindOutline(string path, int maxNodes = 300)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
+        var jsonEntry = zip.GetEntry("content.json");
+        if (jsonEntry == null) return "未找到 XMind 缩略图或大纲内容。";
+
+        using var s = jsonEntry.Open();
+        using var doc = JsonDocument.Parse(s);
+        var sb = new StringBuilder();
+        int count = 0;
+
+        void WalkTopic(JsonElement topic, string indent, bool isLast, bool isRoot)
+        {
+            if (count >= maxNodes) return;
+            count++;
+            string title = topic.TryGetProperty("title", out var tEl) ? (tEl.GetString() ?? "（空节点）") : "（空节点）";
+            if (isRoot) sb.AppendLine($"◆ {title}");
+            else sb.AppendLine($"{indent}{(isLast ? "└─ " : "├─ ")}{title}");
+
+            if (topic.TryGetProperty("children", out var chEl) &&
+                chEl.TryGetProperty("attached", out var attEl) &&
+                attEl.ValueKind == JsonValueKind.Array)
+            {
+                int len = attEl.GetArrayLength();
+                string nextIndent = isRoot ? "  " : indent + (isLast ? "   " : "│  ");
+                for (int i = 0; i < len && count < maxNodes; i++)
+                {
+                    WalkTopic(attEl[i], nextIndent, i == len - 1, isRoot: false);
+                }
+            }
+        }
+
+        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+        {
+            int sheetIdx = 1;
+            foreach (var sheet in doc.RootElement.EnumerateArray())
+            {
+                if (count >= maxNodes) break;
+                string sheetTitle = sheet.TryGetProperty("title", out var st) ? (st.GetString() ?? $"画布 {sheetIdx}") : $"画布 {sheetIdx}";
+                sb.AppendLine($"═══ {sheetTitle} ═══");
+                if (sheet.TryGetProperty("rootTopic", out var rootTopic))
+                {
+                    WalkTopic(rootTopic, string.Empty, isLast: true, isRoot: true);
+                }
+                sb.AppendLine();
+                sheetIdx++;
+            }
+        }
+
+        if (count >= maxNodes) sb.AppendLine($"... 节点较多，已展示前 {maxNodes} 个主题");
+        return sb.Length > 0 ? sb.ToString() : "（空思维导图）";
+    }
+
+    public static string ParseEmlPreview(string path)
+    {
+        string raw = ReadTextSmart(path, 256 * 1024);
+        int sepIdx = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        int sepLen = 4;
+        if (sepIdx < 0)
+        {
+            sepIdx = raw.IndexOf("\n\n", StringComparison.Ordinal);
+            sepLen = 2;
+        }
+
+        string headerText = sepIdx >= 0 ? raw[..sepIdx] : raw;
+        string bodyText = sepIdx >= 0 ? raw[(sepIdx + sepLen)..] : string.Empty;
+
+        // Unfold RFC 5322 continuation lines
+        var unfolded = Regex.Replace(headerText, @"\r?\n[ \t]+", " ");
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in unfolded.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            int colon = line.IndexOf(':');
+            if (colon <= 0) continue;
+            string key = line[..colon].Trim();
+            string val = DecodeRfc2047(line[(colon + 1)..].Trim());
+            if (!headers.ContainsKey(key)) headers[key] = val;
+        }
+
+        var sb = new StringBuilder();
+        if (headers.TryGetValue("Subject", out var subj)) sb.AppendLine($"主题：{subj}");
+        if (headers.TryGetValue("From", out var from)) sb.AppendLine($"发件人：{from}");
+        if (headers.TryGetValue("To", out var to)) sb.AppendLine($"收件人：{to}");
+        if (headers.TryGetValue("Date", out var date)) sb.AppendLine($"时间：{date}");
+        sb.AppendLine(new string('─', 64));
+
+        // If HTML-only body, strip tags cleanly for readable preview
+        string cleanedBody = bodyText;
+        if (cleanedBody.Contains("<html", StringComparison.OrdinalIgnoreCase) || cleanedBody.Contains("<div", StringComparison.OrdinalIgnoreCase))
+        {
+            cleanedBody = Regex.Replace(cleanedBody, @"<(script|style)[^>]*>.*?</\1>", "", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            cleanedBody = Regex.Replace(cleanedBody, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
+            cleanedBody = Regex.Replace(cleanedBody, @"</(p|div|tr|li|h[1-6])>", "\n", RegexOptions.IgnoreCase);
+            cleanedBody = Regex.Replace(cleanedBody, @"<[^>]+>", "");
+            cleanedBody = WebUtility.HtmlDecode(cleanedBody);
+            cleanedBody = Regex.Replace(cleanedBody, @"\n{3,}", "\n\n").Trim();
+        }
+        sb.Append(cleanedBody.Length > 20000 ? cleanedBody[..20000] + "\n\n... (正文较长，已截断)" : cleanedBody);
+        return sb.ToString();
+    }
+
+    private static string DecodeRfc2047(string input)
+    {
+        if (!input.Contains("=?", StringComparison.Ordinal)) return input;
+        return Regex.Replace(input, @"=\?([^?]+)\?([BQ])\?([^?]+)\?=", m =>
+        {
+            string charset = m.Groups[1].Value;
+            string encType = m.Groups[2].Value.ToUpperInvariant();
+            string payload = m.Groups[3].Value;
+            try
+            {
+                byte[] bytes;
+                if (encType == "B")
+                {
+                    bytes = Convert.FromBase64String(payload);
+                }
+                else
+                {
+                    var list = new List<byte>();
+                    for (int i = 0; i < payload.Length; i++)
+                    {
+                        if (payload[i] == '_') list.Add((byte)' ');
+                        else if (payload[i] == '=' && i + 2 < payload.Length &&
+                                 byte.TryParse(payload.Substring(i + 1, 2), NumberStyles.HexNumber, null, out byte b))
+                        {
+                            list.Add(b);
+                            i += 2;
+                        }
+                        else list.Add((byte)payload[i]);
+                    }
+                    bytes = list.ToArray();
+                }
+
+                if (charset.StartsWith("utf-8", StringComparison.OrdinalIgnoreCase))
+                    return Encoding.UTF8.GetString(bytes);
+                return DecodeTextSmart(bytes, bytes.Length);
+            }
+            catch { return m.Value; }
+        }, RegexOptions.IgnoreCase);
+    }
+
+    public static string RenderMarkdownToHtml(string path, bool darkTheme)
+    {
+        string md = ReadTextSmart(path, 256 * 1024);
+        var lines = md.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        var body = new StringBuilder();
+
+        bool inCode = false;
+        var codeBuf = new StringBuilder();
+        bool inList = false;
+        string listTag = "ul";
+        bool inQuote = false;
+        bool inTable = false;
+        bool tableHeaderDone = false;
+
+        void CloseOpenBlocks()
+        {
+            if (inList) { body.AppendLine($"</{listTag}>"); inList = false; }
+            if (inQuote) { body.AppendLine("</blockquote>"); inQuote = false; }
+            if (inTable) { body.AppendLine("</tbody></table>"); inTable = false; tableHeaderDone = false; }
+        }
+
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
+            {
+                CloseOpenBlocks();
+                if (!inCode)
+                {
+                    inCode = true;
+                    codeBuf.Clear();
+                }
+                else
+                {
+                    inCode = false;
+                    body.AppendLine($"<pre><code>{WebUtility.HtmlEncode(codeBuf.ToString().TrimEnd('\n'))}</code></pre>");
+                }
+                continue;
+            }
+            if (inCode)
+            {
+                codeBuf.AppendLine(line);
+                continue;
+            }
+
+            string trimmed = line.Trim();
+            if (trimmed.Length == 0)
+            {
+                CloseOpenBlocks();
+                continue;
+            }
+
+            // Horizontal rule
+            if (Regex.IsMatch(trimmed, @"^(-{3,}|\*{3,}|_{3,})$"))
+            {
+                CloseOpenBlocks();
+                body.AppendLine("<hr/>");
+                continue;
+            }
+
+            // Headings
+            var hm = Regex.Match(line, @"^(#{1,6})\s+(.+)$");
+            if (hm.Success)
+            {
+                CloseOpenBlocks();
+                int level = hm.Groups[1].Value.Length;
+                body.AppendLine($"<h{level}>{FormatMarkdownInline(hm.Groups[2].Value.Trim())}</h{level}>");
+                continue;
+            }
+
+            // GFM pipe tables
+            if (trimmed.StartsWith('|') && trimmed.EndsWith('|'))
+            {
+                if (!inTable)
+                {
+                    CloseOpenBlocks();
+                    // Check if next line is separator row
+                    if (i + 1 < lines.Length && Regex.IsMatch(lines[i + 1].Trim(), @"^\|[\s:\-\|]+\|$"))
+                    {
+                        inTable = true;
+                        tableHeaderDone = false;
+                        body.AppendLine("<table><thead><tr>");
+                        foreach (var cell in SplitMarkdownTableRow(trimmed))
+                            body.AppendLine($"<th>{FormatMarkdownInline(cell)}</th>");
+                        body.AppendLine("</tr></thead><tbody>");
+                        i++; // skip separator
+                        tableHeaderDone = true;
+                        continue;
+                    }
+                }
+                else if (tableHeaderDone)
+                {
+                    body.AppendLine("<tr>");
+                    foreach (var cell in SplitMarkdownTableRow(trimmed))
+                        body.AppendLine($"<td>{FormatMarkdownInline(cell)}</td>");
+                    body.AppendLine("</tr>");
+                    continue;
+                }
+            }
+            else if (inTable)
+            {
+                body.AppendLine("</tbody></table>");
+                inTable = false;
+                tableHeaderDone = false;
+            }
+
+            // Blockquote
+            if (trimmed.StartsWith('>'))
+            {
+                if (inList) { body.AppendLine($"</{listTag}>"); inList = false; }
+                if (!inQuote) { body.AppendLine("<blockquote>"); inQuote = true; }
+                string qContent = trimmed.Length > 1 ? trimmed[1..].TrimStart() : string.Empty;
+                body.AppendLine($"<p>{FormatMarkdownInline(qContent)}</p>");
+                continue;
+            }
+            else if (inQuote)
+            {
+                body.AppendLine("</blockquote>");
+                inQuote = false;
+            }
+
+            // Task / unordered list
+            var ulm = Regex.Match(line, @"^\s*[-*+]\s+(.+)$");
+            if (ulm.Success)
+            {
+                if (!inList || listTag != "ul") { CloseOpenBlocks(); body.AppendLine("<ul>"); inList = true; listTag = "ul"; }
+                string content = ulm.Groups[1].Value;
+                if (content.StartsWith("[x] ", StringComparison.OrdinalIgnoreCase))
+                    body.AppendLine($"<li class=\"task\"><input type=\"checkbox\" checked disabled/> {FormatMarkdownInline(content[4..])}</li>");
+                else if (content.StartsWith("[ ] ", StringComparison.Ordinal))
+                    body.AppendLine($"<li class=\"task\"><input type=\"checkbox\" disabled/> {FormatMarkdownInline(content[4..])}</li>");
+                else
+                    body.AppendLine($"<li>{FormatMarkdownInline(content)}</li>");
+                continue;
+            }
+
+            // Ordered list
+            var olm = Regex.Match(line, @"^\s*\d+\.\s+(.+)$");
+            if (olm.Success)
+            {
+                if (!inList || listTag != "ol") { CloseOpenBlocks(); body.AppendLine("<ol>"); inList = true; listTag = "ol"; }
+                body.AppendLine($"<li>{FormatMarkdownInline(olm.Groups[1].Value)}</li>");
+                continue;
+            }
+
+            CloseOpenBlocks();
+            body.AppendLine($"<p>{FormatMarkdownInline(line)}</p>");
+        }
+
+        if (inCode) body.AppendLine($"<pre><code>{WebUtility.HtmlEncode(codeBuf.ToString())}</code></pre>");
+        CloseOpenBlocks();
+
+        string bg = darkTheme ? "#111827" : "#ffffff";
+        string fg = darkTheme ? "#e5e7eb" : "#1f2937";
+        string muted = darkTheme ? "#9ca3af" : "#6b7280";
+        string border = darkTheme ? "#374151" : "#e5e7eb";
+        string codeBg = darkTheme ? "#1f2937" : "#f3f4f6";
+        string accent = darkTheme ? "#22d3ee" : "#0284c7";
+        string heading = darkTheme ? "#f5c451" : "#0f172a";
+
+        return $$"""
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<style>
+  :root { color-scheme: {{(darkTheme ? "dark" : "light")}}; }
+  body { margin: 0; padding: 22px 26px 32px; background: {{bg}}; color: {{fg}};
+         font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif; font-size: 14px; line-height: 1.72; }
+  h1, h2, h3, h4, h5, h6 { color: {{heading}}; margin: 1.15em 0 0.45em; line-height: 1.35; }
+  h1 { font-size: 1.65em; border-bottom: 1px solid {{border}}; padding-bottom: 0.3em; }
+  h2 { font-size: 1.35em; border-bottom: 1px solid {{border}}; padding-bottom: 0.22em; }
+  p { margin: 0.55em 0; }
+  a { color: {{accent}}; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { background: {{codeBg}}; padding: 1.5px 5px; border-radius: 4px; font-family: Consolas, monospace; font-size: 0.9em; }
+  pre { background: {{codeBg}}; border: 1px solid {{border}}; border-radius: 8px; padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+  pre code { background: transparent; padding: 0; }
+  blockquote { margin: 0.7em 0; padding: 6px 14px; border-left: 3.5px solid {{accent}}; background: {{codeBg}}; color: {{muted}}; border-radius: 0 6px 6px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 0.8em 0; font-size: 13px; }
+  th, td { border: 1px solid {{border}}; padding: 7px 10px; text-align: left; }
+  th { background: {{codeBg}}; font-weight: 600; }
+  hr { border: 0; border-top: 1px solid {{border}}; margin: 1.2em 0; }
+  ul, ol { padding-left: 1.5em; margin: 0.5em 0; }
+  li.task { list-style: none; margin-left: -1.1em; }
+</style>
+</head>
+<body>
+{{body}}
+</body>
+</html>
+""";
+    }
+
+    private static string[] SplitMarkdownTableRow(string row)
+        => row.Trim().Trim('|').Split('|').Select(c => c.Trim()).ToArray();
+
+    private static string FormatMarkdownInline(string text)
+    {
+        string html = WebUtility.HtmlEncode(text);
+        html = Regex.Replace(html, @"`([^`]+)`", "<code>$1</code>");
+        html = Regex.Replace(html, @"\*\*([^*]+)\*\*", "<strong>$1</strong>");
+        html = Regex.Replace(html, @"~~([^~]+)~~", "<del>$1</del>");
+        html = Regex.Replace(html, @"(?<!\*)\*([^*]+)\*(?!\*)", "<em>$1</em>");
+        html = Regex.Replace(html, @"\[([^\]]+)\]\((https?://[^\s\)]+)\)", "<a href=\"$2\">$1</a>");
+        return html;
     }
 }

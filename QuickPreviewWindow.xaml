@@ -1,6 +1,7 @@
 <Window x:Class="DeskWorkbench.QuickPreviewWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         Title="快速预览 · 熊猫烧香"
         Icon="Assets/PandaSanqing.ico"
         Width="820" Height="590"
@@ -152,7 +153,7 @@
                         </StackPanel>
                         <Button x:Name="WpFavBtn" Visibility="Collapsed" Content="☆ 收藏" Click="WpFavBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.5"/>
                         <Button x:Name="WpApplyBtn" Visibility="Collapsed" Content="设为桌面壁纸 (Enter)" Click="WpApplyBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewPrimaryBtn}"/>
-                        <Button x:Name="OpenInOfficeCopyBtn" Visibility="Collapsed" Content="用 Office 副本打开" Click="OpenInOfficeCopyBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.2" ToolTip="将此 WPS OpenXML 文件另存临时标准副本并用默认 Office 打开，不修改原文件"/>
+                        <Button x:Name="OpenInOfficeCopyBtn" Visibility="Collapsed" Content="用 Office 副本打开" Click="OpenInOfficeCopyBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.2" ToolTip="生成标准 Office 副本并用默认软件打开（不修改原文件）"/>
                         <Button x:Name="TogglePreviewModeBtn" Visibility="Collapsed" Content="📄 原版排版" Click="TogglePreviewMode_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.2" ToolTip="在「原版排版」与「⚡ 内置极速速览」间一键切换"/>
                         <Button x:Name="RevealBtn" Content="打开文件位置" Click="RevealBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewCloseBtn}" Width="Auto" Padding="10,5" Height="Auto" FontSize="11.2"/>
                         <Button x:Name="FileOpenBtn" Content="默认程序打开 (Enter)" Click="OpenBtn_Click" Margin="0,0,6,0" Style="{StaticResource PreviewPrimaryBtn}"/>
@@ -250,8 +251,12 @@
                             </Grid>
                         </Grid>
 
-                        <!-- 5. Windows Native Shell IPreviewHandler Host (PDF etc.) -->
+                        <!-- 5. Windows Native Shell IPreviewHandler Host (Office / CAD fallback) -->
                         <Grid x:Name="ShellHostContainer" Visibility="Collapsed"/>
+
+                        <!-- 5b. System Edge WebView2 Universal Preview (PDF / HTML / SVG / Markdown) -->
+                        <wv2:WebView2 x:Name="WebPreview" Visibility="Collapsed" DefaultBackgroundColor="Transparent"
+                                      PreviewKeyDown="WebPreview_PreviewKeyDown"/>
 
                         <!-- 6. Sleek Google/Fluent-style shimmer loading indicator (0% CPU when hidden) -->
                         <StackPanel x:Name="LoadingOverlay" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">

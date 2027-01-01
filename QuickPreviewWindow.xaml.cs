@@ -12,6 +12,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DeskWorkbench.Models;
 using DeskWorkbench.Services;
+using Microsoft.Web.WebView2.Core;
 
 namespace DeskWorkbench;
 
@@ -37,27 +38,45 @@ public partial class QuickPreviewWindow : Window
         { ".wps", ".et", ".dps" };
 
     private static readonly HashSet<string> TextExts = new(StringComparer.OrdinalIgnoreCase)
-        { ".txt", ".json", ".xml", ".yaml", ".yml", ".csv", ".log", ".ini", ".cfg", ".conf", ".toml",
+        { ".txt", ".json", ".xml", ".yaml", ".yml", ".log", ".ini", ".cfg", ".conf", ".toml",
           ".pem", ".key", ".crt", ".cer", ".pub", ".env", ".gitignore", ".editorconfig", ".reg", ".properties",
           ".srt", ".vtt", ".lrc", ".diff", ".patch", ".lua", ".cpp", ".c", ".h", ".hpp", ".java", ".kt", ".go",
           ".rs", ".rb", ".php", ".vue", ".jsx", ".tsx", ".scss", ".less", ".vb", ".vbs",
           ".css", ".js", ".ts", ".cs", ".py", ".ps1", ".bat", ".cmd", ".sql", ".sh", ".bas" };
 
+    private static readonly HashSet<string> CsvExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".csv", ".tsv" };
+
+    private static readonly HashSet<string> XMindExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".xmind" };
+
+    private static readonly HashSet<string> EmlExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".eml" };
+
+    private static readonly HashSet<string> WebViewDirectExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".html", ".htm", ".mhtml", ".mht", ".svg", ".pdf" };
+
+    private static readonly HashSet<string> MarkdownExts = new(StringComparer.OrdinalIgnoreCase)
+        { ".md", ".markdown" };
+
     private static readonly HashSet<string> BinaryNoPromoExts = new(StringComparer.OrdinalIgnoreCase)
         { ".exe", ".dll", ".sys", ".msi", ".iso", ".bin", ".dat", ".dmp", ".pdb", ".lnk", ".url" };
 
     private static readonly HashSet<string> RichShellCandidateExts = new(StringComparer.OrdinalIgnoreCase)
-        { ".pdf", ".docx", ".doc", ".docm", ".rtf", ".xlsx", ".xls", ".xlsm", ".xlsb",
-          ".pptx", ".ppt", ".pptm", ".wps", ".et", ".dps", ".md", ".html", ".htm", ".svg", ".dwg", ".dxf" };
+        { ".pdf", ".docx", ".doc", ".docm", ".dotx", ".dotm", ".rtf",
+          ".xlsx", ".xls", ".xlsm", ".xlsb", ".xltx", ".xltm",
+          ".pptx", ".ppt", ".pptm", ".potx", ".potm",
+          ".wps", ".et", ".dps", ".md", ".markdown", ".html", ".htm", ".mhtml", ".mht",
+          ".svg", ".dwg", ".dxf", ".csv", ".tsv", ".xmind" };
 
     private static readonly HashSet<string> ExcelExts = new(StringComparer.OrdinalIgnoreCase)
-        { ".xlsx", ".xlsm" };
+        { ".xlsx", ".xlsm", ".xltx", ".xltm" };
 
     private static readonly HashSet<string> WordExts = new(StringComparer.OrdinalIgnoreCase)
-        { ".docx" };
+        { ".docx", ".dotx", ".dotm" };
 
     private static readonly HashSet<string> PptExts = new(StringComparer.OrdinalIgnoreCase)
-        { ".pptx" };
+        { ".pptx", ".potx", ".potm" };
 
     private static readonly HashSet<string> LegacyOfficeExts = new(StringComparer.OrdinalIgnoreCase)
         { ".doc", ".xls", ".ppt", ".wps", ".et", ".dps" };
@@ -88,8 +107,41 @@ public partial class QuickPreviewWindow : Window
     private Guid? _shellClsid;
     private bool _usingBuiltInMode;
     private bool _userLockedFastMode;
+    private bool _usingWebViewMode;
+    private bool _webViewInitialized;
+    private int _webViewLoadSeq;
     private string _currentContainerKind = "OTHER";
     private DispatcherTimer? _mediaTimer;
+    private DispatcherTimer? _shimmerSafetyTimer;
+
+    private static Task<CoreWebView2Environment>? _sharedWebEnvTask;
+    private static bool? _isWebView2Available;
+
+    private static bool IsWebView2RuntimeAvailable()
+    {
+        if (_isWebView2Available.HasValue) return _isWebView2Available.Value;
+        try
+        {
+            string ver = CoreWebView2Environment.GetAvailableBrowserVersionString();
+            _isWebView2Available = !string.IsNullOrWhiteSpace(ver);
+        }
+        catch
+        {
+            _isWebView2Available = false;
+        }
+        return _isWebView2Available.Value;
+    }
+
+    private static Task<CoreWebView2Environment> GetSharedWebView2EnvironmentAsync()
+    {
+        if (_sharedWebEnvTask != null && !_sharedWebEnvTask.IsFaulted && !_sharedWebEnvTask.IsCanceled)
+            return _sharedWebEnvTask;
+
+        string userDataFolder = Path.Combine(AppConfigService.ConfigDir, "WebView2Cache");
+        try { Directory.CreateDirectory(userDataFolder); } catch { }
+        _sharedWebEnvTask = CoreWebView2Environment.CreateAsync(null, userDataFolder);
+        return _sharedWebEnvTask;
+    }
     private bool _isPlaying;
     private bool _isDraggingSeek;
     private bool _isZoomed;
@@ -178,6 +230,7 @@ public partial class QuickPreviewWindow : Window
         OpenInOfficeCopyBtn.Visibility = Visibility.Collapsed;
         _shellClsid = null;
         _usingBuiltInMode = false;
+        _usingWebViewMode = false;
         _currentContainerKind = "OTHER";
 
         TitleText.Text = entry.Name;
@@ -371,6 +424,87 @@ public partial class QuickPreviewWindow : Window
             }
         }
 
+        // 2c. XMind mind maps (.xmind) thumbnail or outline fallback
+        if (XMindExts.Contains(ext))
+        {
+            var xmindBmp = DocumentPreviewParser.TryExtractXMindPreviewImage(entry.FullPath);
+            if (xmindBmp != null)
+            {
+                ImagePreview.Source = xmindBmp;
+                ImagePreview.Visibility = Visibility.Visible;
+                FooterPath.Text = $"思维导图预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
+                return;
+            }
+            LoadTextAsync(() => DocumentPreviewParser.ParseXMindOutline(entry.FullPath), entry, "思维导图大纲");
+            return;
+        }
+
+        // 2d. CSV / TSV as crisp structured table
+        if (CsvExts.Contains(ext))
+        {
+            int seq = _loadSeq;
+            ShowLoadingOverlay("正在解析表格数据...", "自动识别编码与分隔符");
+            string path = entry.FullPath;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var wb = DocumentPreviewParser.ParseCsvAsExcelWorkbook(path);
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_isClosed || seq != _loadSeq) return;
+                        HideLoadingOverlay();
+                        ShowExcelSheets(wb);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_isClosed || seq != _loadSeq) return;
+                        HideLoadingOverlay();
+                        ShowMetadataFallback(entry, $"表格解析失败（{ex.Message}），可按 Enter 用默认程序打开。");
+                    });
+                }
+            });
+            return;
+        }
+
+        // 2e. EML email preview
+        if (EmlExts.Contains(ext))
+        {
+            LoadTextAsync(() => DocumentPreviewParser.ParseEmlPreview(entry.FullPath), entry, "邮件内容速览");
+            return;
+        }
+
+        // 2f. WebView2 native universal preview (HTML/HTM/MHTML/SVG/PDF/Markdown)
+        // Completely bypasses PowerToys Monaco 50KB cap & works on 100% of bare Win11 PCs!
+        bool isWebViewDirect = WebViewDirectExts.Contains(ext);
+        bool isMarkdown = MarkdownExts.Contains(ext);
+        if ((isWebViewDirect || isMarkdown) && IsWebView2RuntimeAvailable())
+        {
+            bool canToggleSource = ext is ".html" or ".htm" or ".svg" or ".md" or ".markdown";
+            if (canToggleSource && _userLockedFastMode)
+            {
+                _usingBuiltInMode = true;
+                _usingWebViewMode = false;
+                TogglePreviewModeBtn.Visibility = Visibility.Visible;
+                TogglePreviewModeBtn.Content = "🌐 网页排版";
+                LoadTextAsync(() => ReadPlainText(entry.FullPath), entry, "源码速览");
+                return;
+            }
+
+            if (canToggleSource)
+            {
+                TogglePreviewModeBtn.Visibility = Visibility.Visible;
+                TogglePreviewModeBtn.Content = "⚡ 查看源码";
+            }
+            _usingBuiltInMode = false;
+            _usingWebViewMode = true;
+            _ = MountWebViewPreviewAsync(entry, isMarkdown);
+            return;
+        }
+
         // 3. Plain text / code (fast themed preview)
         if (TextExts.Contains(ext))
         {
@@ -408,7 +542,7 @@ public partial class QuickPreviewWindow : Window
         // (never swaps a dark built-in view into a white native sheet mid-read!).
         var clsid = ShellPreviewHost.FindPreviewHandlerClsid(ext);
         bool hasFastBuiltIn = WordExts.Contains(ext) || ExcelExts.Contains(ext) || PptExts.Contains(ext)
-                              || ext is ".md" or ".html" or ".htm" or ".svg"
+                              || ext is ".md" or ".markdown" or ".html" or ".htm" or ".svg"
                               || (isWps && _currentContainerKind is "ZIP" or "OLE2")
                               || (LegacyOfficeExts.Contains(ext) && _currentContainerKind == "OLE2");
 
@@ -469,10 +603,25 @@ public partial class QuickPreviewWindow : Window
     {
         try
         {
+            _shimmerSafetyTimer?.Stop();
+            _shimmerSafetyTimer = null;
             LoadingShimmerTransform.BeginAnimation(TranslateTransform.XProperty, null);
         }
         catch { }
         LoadingOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void ResetWebView2()
+    {
+        try
+        {
+            WebPreview.Visibility = Visibility.Collapsed;
+            if (_webViewInitialized && WebPreview.CoreWebView2 != null)
+            {
+                WebPreview.CoreWebView2.Navigate("about:blank");
+            }
+        }
+        catch { }
     }
 
     private void HideAllPreviewViews()
@@ -484,6 +633,7 @@ public partial class QuickPreviewWindow : Window
         ExcelPreviewPanel.Visibility = Visibility.Collapsed;
         MediaPreviewPanel.Visibility = Visibility.Collapsed;
         ShellHostContainer.Visibility = Visibility.Collapsed;
+        ResetWebView2();
         MetaPreview.Visibility = Visibility.Collapsed;
         HideLoadingOverlay();
     }
@@ -516,7 +666,153 @@ public partial class QuickPreviewWindow : Window
         catch { }
     }
 
-    private void MountShellPreviewAsync(FileEntry entry, string ext, Guid clsid, bool hasFastBuiltIn)
+    private async Task EnsureWebView2InitializedAsync()
+    {
+        if (_webViewInitialized && WebPreview.CoreWebView2 != null) return;
+        var env = await GetSharedWebView2EnvironmentAsync();
+        await WebPreview.EnsureCoreWebView2Async(env);
+
+        var core = WebPreview.CoreWebView2;
+        if (core == null) return;
+
+        core.Settings.AreDevToolsEnabled = false;
+        core.Settings.IsStatusBarEnabled = false;
+
+        core.NewWindowRequested += (_, e) =>
+        {
+            e.Handled = true;
+            if (!string.IsNullOrWhiteSpace(e.Uri) &&
+                (e.Uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                 e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+            {
+                try { Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true }); } catch { }
+            }
+        };
+
+        core.NavigationCompleted += (_, _) =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isClosed || !_usingWebViewMode) return;
+                HideLoadingOverlay();
+                WebPreview.Visibility = Visibility.Visible;
+            });
+        };
+
+        core.WebMessageReceived += (_, e) =>
+        {
+            string msg;
+            try { msg = e.TryGetWebMessageAsString(); } catch { return; }
+            if (string.IsNullOrEmpty(msg) || !msg.StartsWith("KEY:", StringComparison.Ordinal)) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                switch (msg)
+                {
+                    case "KEY:Space": HandlePreviewKey(Key.Space, ModifierKeys.None); break;
+                    case "KEY:Escape": HandlePreviewKey(Key.Escape, ModifierKeys.None); break;
+                    case "KEY:ArrowLeft": HandlePreviewKey(Key.Left, ModifierKeys.None); break;
+                    case "KEY:ArrowRight": HandlePreviewKey(Key.Right, ModifierKeys.None); break;
+                    case "KEY:Enter": HandlePreviewKey(Key.Enter, ModifierKeys.None); break;
+                    case "KEY:AltEnter": HandlePreviewKey(Key.Enter, ModifierKeys.Alt); break;
+                }
+            });
+        };
+
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(
+            """
+            window.addEventListener('keydown', function(e) {
+              var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+              if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
+              if (e.code === 'Space' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                e.preventDefault(); window.chrome.webview.postMessage('KEY:Space');
+              } else if (e.key === 'Escape') {
+                e.preventDefault(); window.chrome.webview.postMessage('KEY:Escape');
+              } else if (e.key === 'ArrowLeft' && !e.ctrlKey && !e.altKey) {
+                e.preventDefault(); window.chrome.webview.postMessage('KEY:ArrowLeft');
+              } else if (e.key === 'ArrowRight' && !e.ctrlKey && !e.altKey) {
+                e.preventDefault(); window.chrome.webview.postMessage('KEY:ArrowRight');
+              } else if (e.key === 'Enter' && e.altKey) {
+                e.preventDefault(); window.chrome.webview.postMessage('KEY:AltEnter');
+              }
+            }, true);
+            """);
+
+        _webViewInitialized = true;
+    }
+
+    private async Task MountWebViewPreviewAsync(FileEntry entry, bool isMarkdown)
+    {
+        int seq = _loadSeq;
+        int wvSeq = Interlocked.Increment(ref _webViewLoadSeq);
+        string ext = (Path.GetExtension(entry.FullPath) ?? string.Empty).ToLowerInvariant();
+
+        HideAllPreviewViews();
+        DisposeShellHost();
+        ShowLoadingOverlay(
+            isMarkdown ? "正在渲染 Markdown..." : ext == ".pdf" ? "正在打开 PDF 文档..." : "正在加载网页视图...",
+            "使用系统内置浏览器内核秒开渲染");
+
+        try
+        {
+            await Task.Delay(30);
+            if (_isClosed || seq != _loadSeq || wvSeq != _webViewLoadSeq || !_usingWebViewMode) return;
+
+            await EnsureWebView2InitializedAsync();
+            if (_isClosed || seq != _loadSeq || wvSeq != _webViewLoadSeq || !_usingWebViewMode) return;
+
+            if (isMarkdown)
+            {
+                string html = await Task.Run(() => DocumentPreviewParser.RenderMarkdownToHtml(entry.FullPath, _darkTheme));
+                if (_isClosed || seq != _loadSeq || wvSeq != _webViewLoadSeq || !_usingWebViewMode) return;
+                WebPreview.NavigateToString(html);
+                FooterPath.Text = $"Markdown 排版预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
+            }
+            else
+            {
+                string uri = new Uri(entry.FullPath, UriKind.Absolute).AbsoluteUri;
+                if (ext == ".pdf") uri += "#view=FitH";
+                WebPreview.CoreWebView2.Navigate(uri);
+                FooterPath.Text = ext == ".pdf"
+                    ? $"PDF 原版预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页"
+                    : $"网页原版交互预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
+            }
+        }
+        catch
+        {
+            if (_isClosed || seq != _loadSeq || wvSeq != _webViewLoadSeq) return;
+            _sharedWebEnvTask = null;
+            _usingWebViewMode = false;
+            HideLoadingOverlay();
+            ResetWebView2();
+
+            // Clean fallback: ShellPreviewHost for PDF if available, else text/source view
+            var clsid = ShellPreviewHost.FindPreviewHandlerClsid(ext);
+            if (clsid.HasValue)
+            {
+                _shellClsid = clsid;
+                MountShellPreviewAsync(entry, ext, clsid.Value, hasFastBuiltIn: !isMarkdown && ext != ".pdf");
+            }
+            else if (ext is ".html" or ".htm" or ".svg" or ".md" or ".markdown")
+            {
+                LoadTextAsync(() => ReadPlainText(entry.FullPath), entry, "源码速览");
+            }
+            else
+            {
+                LoadBuiltInFallback(entry, ext, shellFailed: true);
+            }
+        }
+    }
+
+    private void WebPreview_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        Key k = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (HandlePreviewKey(k, Keyboard.Modifiers))
+        {
+            e.Handled = true;
+        }
+    }
+
+    private async void MountShellPreviewAsync(FileEntry entry, string ext, Guid clsid, bool hasFastBuiltIn)
     {
         int seq = _loadSeq;
         HideAllPreviewViews();
@@ -526,60 +822,98 @@ public partial class QuickPreviewWindow : Window
             hasFastBuiltIn ? "系统原版组件渲染中 · 可点右上角「⚡ 极速速览」秒看" : "系统原版组件渲染中，请稍候...");
         FooterPath.Text = $"系统原版预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
 
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        // Allow WPF to render the shimmer animation frame before synchronous COM initialization
+        await Task.Delay(45);
+        if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
+
+        // Safety timeout in case a quirky third-party previewer never fires OnLoadSucceeded
+        _shimmerSafetyTimer?.Stop();
+        _shimmerSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(5000) };
+        _shimmerSafetyTimer.Tick += (_, _) =>
         {
-            if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
-            try
+            _shimmerSafetyTimer?.Stop();
+            if (!_isClosed && seq == _loadSeq) HideLoadingOverlay();
+        };
+        _shimmerSafetyTimer.Start();
+
+        try
+        {
+            var host = new ShellPreviewHost(entry.FullPath, clsid)
             {
-                var host = new ShellPreviewHost(entry.FullPath, clsid)
+                OnLoadSucceeded = () =>
                 {
-                    OnLoadSucceeded = () =>
-                    {
-                        if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
-                        HideLoadingOverlay();
-                        WordFlowPreview.Visibility = Visibility.Collapsed;
-                        WordFlowPreview.Document = null;
-                        ExcelPreviewPanel.Visibility = Visibility.Collapsed;
-                        TextPreview.Visibility = Visibility.Collapsed;
-                        MetaPreview.Visibility = Visibility.Collapsed;
-                        TogglePreviewModeBtn.Content = "⚡ 极速速览";
-                        FooterPath.Text = $"系统原版排版  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
-                    },
-                    OnLoadFailed = () =>
-                    {
-                        if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
-                        DisposeShellHost();
-                        ShellHostContainer.Visibility = Visibility.Collapsed;
-                        HideLoadingOverlay();
-                        _usingBuiltInMode = true;
-                        TogglePreviewModeBtn.Content = hasFastBuiltIn ? "📄 原版排版" : string.Empty;
-                        if (!hasFastBuiltIn) TogglePreviewModeBtn.Visibility = Visibility.Collapsed;
-                        LoadBuiltInFallback(entry, ext, shellFailed: true);
-                    }
-                };
-                _shellHost = host;
-                ShellHostContainer.Children.Clear();
-                ShellHostContainer.Children.Add(host);
-                ShellHostContainer.Visibility = Visibility.Visible;
-                HideLoadingOverlay();
-            }
-            catch
-            {
-                DisposeShellHost();
-                ShellHostContainer.Visibility = Visibility.Collapsed;
-                HideLoadingOverlay();
-                _usingBuiltInMode = true;
-                if (hasFastBuiltIn) TogglePreviewModeBtn.Content = "📄 原版排版";
-                else TogglePreviewModeBtn.Visibility = Visibility.Collapsed;
-                LoadBuiltInFallback(entry, ext, shellFailed: true);
-            }
-        });
+                    if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
+                    HideLoadingOverlay();
+                    WordFlowPreview.Visibility = Visibility.Collapsed;
+                    WordFlowPreview.Document = null;
+                    ExcelPreviewPanel.Visibility = Visibility.Collapsed;
+                    TextPreview.Visibility = Visibility.Collapsed;
+                    MetaPreview.Visibility = Visibility.Collapsed;
+                    TogglePreviewModeBtn.Content = "⚡ 极速速览";
+                    FooterPath.Text = $"系统原版排版  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
+                },
+                OnLoadFailed = () =>
+                {
+                    if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
+                    DisposeShellHost();
+                    ShellHostContainer.Visibility = Visibility.Collapsed;
+                    HideLoadingOverlay();
+                    _usingBuiltInMode = true;
+                    TogglePreviewModeBtn.Content = hasFastBuiltIn ? "📄 原版排版" : string.Empty;
+                    if (!hasFastBuiltIn) TogglePreviewModeBtn.Visibility = Visibility.Collapsed;
+                    LoadBuiltInFallback(entry, ext, shellFailed: true);
+                }
+            };
+            _shellHost = host;
+            ShellHostContainer.Children.Clear();
+            ShellHostContainer.Children.Add(host);
+            ShellHostContainer.Visibility = Visibility.Visible;
+            // IMPORTANT: Do NOT call HideLoadingOverlay() here — keep shimmer running until OnLoadSucceeded / OnLoadFailed!
+        }
+        catch
+        {
+            DisposeShellHost();
+            ShellHostContainer.Visibility = Visibility.Collapsed;
+            HideLoadingOverlay();
+            _usingBuiltInMode = true;
+            if (hasFastBuiltIn) TogglePreviewModeBtn.Content = "📄 原版排版";
+            else TogglePreviewModeBtn.Visibility = Visibility.Collapsed;
+            LoadBuiltInFallback(entry, ext, shellFailed: true);
+        }
     }
 
     private void TogglePreviewMode_Click(object sender, RoutedEventArgs e)
     {
-        if (_fileEntry == null || !_shellClsid.HasValue) return;
+        if (_fileEntry == null) return;
         string ext = (Path.GetExtension(_fileEntry.FullPath) ?? string.Empty).ToLowerInvariant();
+        bool isWebViewSourceToggle = (ext is ".html" or ".htm" or ".svg" or ".md" or ".markdown") && IsWebView2RuntimeAvailable();
+
+        if (isWebViewSourceToggle)
+        {
+            if (!_usingBuiltInMode)
+            {
+                _userLockedFastMode = true;
+                _usingBuiltInMode = true;
+                _usingWebViewMode = false;
+                Interlocked.Increment(ref _loadSeq);
+                ResetWebView2();
+                HideAllPreviewViews();
+                TogglePreviewModeBtn.Content = "🌐 网页排版";
+                LoadTextAsync(() => ReadPlainText(_fileEntry.FullPath), _fileEntry, "源码速览");
+            }
+            else
+            {
+                _userLockedFastMode = false;
+                _usingBuiltInMode = false;
+                _usingWebViewMode = true;
+                Interlocked.Increment(ref _loadSeq);
+                TogglePreviewModeBtn.Content = "⚡ 查看源码";
+                _ = MountWebViewPreviewAsync(_fileEntry, MarkdownExts.Contains(ext));
+            }
+            return;
+        }
+
+        if (!_shellClsid.HasValue) return;
         if (!_usingBuiltInMode)
         {
             _userLockedFastMode = true;
@@ -704,7 +1038,7 @@ public partial class QuickPreviewWindow : Window
                     WordFlowPreview.Document = flowDoc;
                     WordFlowPreview.Visibility = Visibility.Visible;
                     FooterPath.Text = ext == ".wps"
-                        ? $"WPS OpenXML 极速预览  ·  {entry.FullPath}  ·  可点右上角「用 Office 副本打开」"
+                        ? $"WPS 文档极速预览  ·  {entry.FullPath}  ·  可点右上角「用 Office 副本打开」"
                         : $"Word 极速排版  ·  {entry.FullPath}  ·  已保留颜色、图片与合并表格";
                 }
                 catch (Exception ex)
@@ -725,7 +1059,7 @@ public partial class QuickPreviewWindow : Window
         if (LegacyOfficeExts.Contains(ext) && _currentContainerKind == "OLE2")
         {
             int seq = _loadSeq;
-            ShowLoadingOverlay("正在提取应急正文...", "老版/WPS 私有二进制文档安全读取中");
+            ShowLoadingOverlay("正在提取文档文字...", "兼容模式安全读取中");
             string path = entry.FullPath;
             _ = Task.Run(() =>
             {
@@ -739,7 +1073,7 @@ public partial class QuickPreviewWindow : Window
                     {
                         TextPreview.Text = extracted;
                         TextPreview.Visibility = Visibility.Visible;
-                        FooterPath.Text = $"二进制应急正文速览  ·  {entry.FullPath}  ·  按 Enter 用默认软件打开";
+                        FooterPath.Text = $"文档文字速览（兼容模式）  ·  {entry.FullPath}  ·  按 Enter 用默认软件打开";
                     }
                     else
                     {
@@ -1167,6 +1501,7 @@ public partial class QuickPreviewWindow : Window
         HideLoadingOverlay();
         StopMediaPlayback();
         DisposeShellHost();
+        try { ResetWebView2(); WebPreview.Dispose(); } catch { }
         WordFlowPreview.Document = null;
         ImagePreview.Source = null;
         base.OnClosed(e);
@@ -1176,71 +1511,75 @@ public partial class QuickPreviewWindow : Window
 
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None)
+        Key k = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (HandlePreviewKey(k, Keyboard.Modifiers))
+        {
+            e.Handled = true;
+        }
+    }
+
+    private bool HandlePreviewKey(Key key, ModifierKeys mods)
+    {
+        if (key == Key.Space && mods == ModifierKeys.None)
         {
             // Zero-delay double-Space opens containing folder; single-Space after reading closes cleanly!
             long elapsed = Environment.TickCount64 - _openedTick;
             if (_wallpaperEntry == null && elapsed <= 360)
             {
-                e.Handled = true;
                 Close();
-                RevealBtn_Click(sender, e);
-                return;
+                RevealBtn_Click(this, new RoutedEventArgs());
+                return true;
             }
             string closedPath = _filePath;
-            e.Handled = true;
             Close();
             if (_wallpaperEntry == null)
             {
                 _onClosedBySpace?.Invoke(closedPath);
             }
-            return;
+            return true;
         }
-        if (e.Key == Key.Escape)
+        if (key == Key.Escape)
         {
             Close();
-            e.Handled = true;
-            return;
+            return true;
         }
         if (_wallpaperEntry == null && _siblingList != null && _siblingList.Count > 1)
         {
-            if (e.Key == Key.Left && Keyboard.Modifiers == ModifierKeys.None)
+            if (key == Key.Left && mods == ModifierKeys.None)
             {
                 NavigateSibling(-1);
-                e.Handled = true;
-                return;
+                return true;
             }
-            if (e.Key == Key.Right && Keyboard.Modifiers == ModifierKeys.None)
+            if (key == Key.Right && mods == ModifierKeys.None)
             {
                 NavigateSibling(1);
-                e.Handled = true;
-                return;
+                return true;
             }
             bool allowUpDownNav = TextPreview.Visibility != Visibility.Visible
                                   && WordFlowPreview.Visibility != Visibility.Visible
-                                  && ExcelPreviewPanel.Visibility != Visibility.Visible;
-            if (allowUpDownNav && e.Key == Key.Up && Keyboard.Modifiers == ModifierKeys.None)
+                                  && ExcelPreviewPanel.Visibility != Visibility.Visible
+                                  && !_usingWebViewMode;
+            if (allowUpDownNav && key == Key.Up && mods == ModifierKeys.None)
             {
                 NavigateSibling(-1);
-                e.Handled = true;
-                return;
+                return true;
             }
-            if (allowUpDownNav && e.Key == Key.Down && Keyboard.Modifiers == ModifierKeys.None)
+            if (allowUpDownNav && key == Key.Down && mods == ModifierKeys.None)
             {
                 NavigateSibling(1);
-                e.Handled = true;
-                return;
+                return true;
             }
         }
-        if ((e.Key == Key.Enter || e.SystemKey == Key.Enter) && Keyboard.Modifiers == ModifierKeys.Alt)
+        if (key == Key.Enter && mods == ModifierKeys.Alt)
         {
-            RevealBtn_Click(sender, e);
-            e.Handled = true;
+            RevealBtn_Click(this, new RoutedEventArgs());
+            return true;
         }
-        else if (e.Key == Key.Enter)
+        if (key == Key.Enter && mods == ModifierKeys.None)
         {
-            OpenBtn_Click(sender, e);
-            e.Handled = true;
+            OpenBtn_Click(this, new RoutedEventArgs());
+            return true;
         }
+        return false;
     }
 }

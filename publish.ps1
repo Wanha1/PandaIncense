@@ -54,13 +54,13 @@ $pubArgs = @(
     "--self-contained", $scFlag,
     "-o", $stageDir,
     "-p:PublishSingleFile=true",
+    "-p:IncludeNativeLibrariesForSelfExtract=true",
     "-p:DebugType=none",
     "-p:DebugSymbols=false",
     "--nologo"
 )
 if ($SelfContained) {
     $pubArgs += "-p:EnableCompressionInSingleFile=true"
-    $pubArgs += "-p:IncludeNativeLibrariesForSelfExtract=true"
 }
 
 & dotnet @pubArgs

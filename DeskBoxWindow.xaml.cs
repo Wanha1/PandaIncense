@@ -1211,9 +1211,9 @@ public partial class DeskBoxWindow : Window
         }
         var oldInterval = _leaveTimer.Interval;
         _leaveTimer.Stop();
-        _leaveTimer.Interval = TimeSpan.FromMilliseconds(3600);
+        _leaveTimer.Interval = TimeSpan.FromMilliseconds(5500);
         _leaveTimer.Start();
-        var restore = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3800) };
+        var restore = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(5700) };
         restore.Tick += (_, _) =>
         {
             restore.Stop();

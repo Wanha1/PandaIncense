@@ -23,7 +23,7 @@ public sealed class ShellPreviewHost : HwndHost
     private static readonly Guid LegacyTxtPreviewHandlerClsid = new("1531d583-8375-4d3f-b5fb-d23bbd169f22");
 
     private static readonly HashSet<string> PreferFileInitExts = new(StringComparer.OrdinalIgnoreCase)
-        { ".xlsx", ".xlsm", ".xls", ".xlsb" };
+        { ".xlsx", ".xlsm", ".xls", ".xlsb", ".xltx", ".xltm" };
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT
@@ -125,9 +125,9 @@ public sealed class ShellPreviewHost : HwndHost
 
         string? fallbackExt = ext switch
         {
-            ".xlsm" or ".xlsb" or ".xls" => ".xlsx",
-            ".docm" or ".doc" or ".rtf" => ".docx",
-            ".pptm" or ".ppt" => ".pptx",
+            ".xlsm" or ".xlsb" or ".xls" or ".xltx" or ".xltm" => ".xlsx",
+            ".docm" or ".doc" or ".rtf" or ".dotx" or ".dotm" => ".docx",
+            ".pptm" or ".ppt" or ".potx" or ".potm" => ".pptx",
             _ => null
         };
         if (fallbackExt != null)

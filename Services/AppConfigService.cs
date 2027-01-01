@@ -79,8 +79,8 @@ public class WorkbenchConfig
     public double? FloatingDrawerWidth { get; set; }
     public double? FloatingDrawerHeight { get; set; }
 
-    // v3.9.0 插件与预览偏好
-    public bool PreferBuiltInPreview { get; set; } = false;
+    // v3.12.0 默认优先使用熊猫烧香统一内置预览器（WebView2 + Office原版 + 双击空格定位）
+    public bool PreferBuiltInPreview { get; set; } = true;
     public bool DismissEverythingHint { get; set; } = false;
 
     // v3.10.0 高频打开频次（用于搜索排序自动加权，上限 120 条防膨胀）
@@ -137,6 +137,13 @@ public static class AppConfigService
         }
 
         bool needSave = false;
+
+        if (cfg.ConfigSchemaVersion < 3120)
+        {
+            cfg.PreferBuiltInPreview = true;
+            cfg.ConfigSchemaVersion = 3120;
+            needSave = true;
+        }
 
         // LTS config hygiene: deduplicate & prune dead paths inside self-owned cache / user profile
         var userProfilePrefix = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
