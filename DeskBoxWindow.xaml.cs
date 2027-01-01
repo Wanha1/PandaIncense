@@ -2351,9 +2351,68 @@ public partial class DeskBoxWindow : Window
         }
     }
 
-    private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key == Key.F2 && !SearchBox.IsFocused && FileListBox.SelectedItem is FileEntry)
+        if (SearchBox.IsFocused)
+        {
+            if (e.Key == Key.Down && FileListBox.Items.Count > 0)
+            {
+                if (FileListBox.SelectedIndex < 0) FileListBox.SelectedIndex = 0;
+                FileListBox.ScrollIntoView(FileListBox.SelectedItem);
+                if (FileListBox.ItemContainerGenerator.ContainerFromIndex(FileListBox.SelectedIndex) is ListBoxItem lbi)
+                {
+                    lbi.Focus();
+                }
+                else
+                {
+                    FileListBox.Focus();
+                }
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Return || e.SystemKey == Key.Return)
+            {
+                var target = FileListBox.SelectedItem as FileEntry
+                             ?? (FileListBox.Items.Count > 0 ? FileListBox.Items[0] as FileEntry : null);
+                if (target != null)
+                {
+                    if (Keyboard.Modifiers == ModifierKeys.Alt) _host.RevealInExplorerPublic(target);
+                    else _host.OpenEntryPublic(target);
+                    e.Handled = true;
+                    return;
+                }
+            }
+            bool isSearchPreviewKey = (e.Key == Key.F3 && Keyboard.Modifiers == ModifierKeys.None)
+                || (e.SystemKey == Key.P && Keyboard.Modifiers == ModifierKeys.Alt)
+                || (e.Key == Key.P && Keyboard.Modifiers == ModifierKeys.Control);
+            if (isSearchPreviewKey)
+            {
+                var target = FileListBox.SelectedItem as FileEntry
+                             ?? (FileListBox.Items.Count > 0 ? FileListBox.Items[0] as FileEntry : null);
+                if (target != null)
+                {
+                    _host.QuickPreviewEntryPublic(target);
+                    e.Handled = true;
+                    return;
+                }
+            }
+            if (e.Key == Key.Escape)
+            {
+                if (!string.IsNullOrEmpty(SearchBox.Text))
+                {
+                    SearchBox.Clear();
+                }
+                else
+                {
+                    Keyboard.ClearFocus();
+                    FileListBox.Focus();
+                }
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (e.Key == Key.F2 && FileListBox.SelectedItem is FileEntry)
         {
             PromptRenameSelectedEntry();
             e.Handled = true;
@@ -2367,19 +2426,19 @@ public partial class DeskBoxWindow : Window
             e.Handled = true;
             return;
         }
-        if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && !SearchBox.IsFocused)
+        if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control)
         {
             CopySelectedToClipboard();
             e.Handled = true;
             return;
         }
-        if (e.Key == Key.Space && !SearchBox.IsFocused && FileListBox.SelectedItem is FileEntry fe)
+        if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None && FileListBox.SelectedItem is FileEntry fe)
         {
             _host.QuickPreviewEntryPublic(fe);
             e.Handled = true;
             return;
         }
-        if ((e.Key == Key.Enter || e.SystemKey == Key.Enter) && !SearchBox.IsFocused && FileListBox.SelectedItem is FileEntry ofe)
+        if ((e.Key == Key.Enter || e.SystemKey == Key.Enter) && FileListBox.SelectedItem is FileEntry ofe)
         {
             if (Keyboard.Modifiers == ModifierKeys.Alt)
             {
@@ -2436,6 +2495,10 @@ public partial class DeskBoxWindow : Window
 
     private void FileList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        if (!IsActive)
+        {
+            try { Activate(); } catch { }
+        }
         if (SearchBox.IsFocused) Keyboard.ClearFocus();
         _fileDragStartPoint = e.GetPosition(null);
         _isDraggingFilesOut = false;

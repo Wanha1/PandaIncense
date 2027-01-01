@@ -67,7 +67,7 @@ public static class UpdateService
         }
     }
 
-    public static async Task<UpdateCheckResult> CheckForUpdatesAsync(WorkbenchConfig cfg, bool allowLocalBuild = true, CancellationToken ct = default)
+    public static async Task<UpdateCheckResult> CheckForUpdatesAsync(WorkbenchConfig cfg, bool allowLocalBuild = false, CancellationToken ct = default)
     {
         if (allowLocalBuild)
         {

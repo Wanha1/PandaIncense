@@ -4569,15 +4569,17 @@ public partial class MainWindow : Window
         {
             CornerRadius = new CornerRadius(4),
             Padding = new Thickness(5, 1, 5, 1),
-            Margin = new Thickness(6, 0, 0, 0),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2A, 0x22, 0xD3, 0xEE))
+            Margin = new Thickness(6, 0, 0, 0)
         };
-        catBadge.Child = new TextBlock
+        catBadge.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+        var catText = new TextBlock
         {
             Text = $"{desc.Category} · {desc.ApproxSize}",
             FontSize = 9.5,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x67, 0xE8, 0xF9))
+            FontWeight = FontWeights.SemiBold
         };
+        catText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        catBadge.Child = catText;
         titleStack.Children.Add(catBadge);
         Grid.SetColumn(titleStack, 0);
         topRow.Children.Add(titleStack);
@@ -4787,7 +4789,7 @@ public partial class MainWindow : Window
         SearchBox.Focus();
     }
 
-    private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key == Key.F2 && !SearchBox.IsFocused && WallpaperDrawer.Visibility != Visibility.Visible && SettingsDrawer.Visibility != Visibility.Visible)
         {

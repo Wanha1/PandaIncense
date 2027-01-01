@@ -15,7 +15,8 @@
         FontFamily="{StaticResource AppFont}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
-        KeyDown="Window_KeyDown">
+        PreviewKeyDown="Window_PreviewKeyDown"
+        Loaded="Window_Loaded">
 
     <Window.Resources>
         <Style x:Key="PreviewPrimaryBtn" TargetType="Button">
@@ -172,13 +173,33 @@
                             </ScrollViewer>
                             <DataGrid x:Name="ExcelDataGrid" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="True"
                                       HeadersVisibility="All" CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False"
+                                      MaxColumnWidth="320"
                                       GridLinesVisibility="All" AlternatingRowBackground="#14808080"
                                       HorizontalGridLinesBrush="{DynamicResource RowBorderBrush}"
                                       VerticalGridLinesBrush="{DynamicResource RowBorderBrush}"
                                       Background="Transparent" RowBackground="Transparent" BorderThickness="0"
                                       Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11.5"
                                       SelectionUnit="CellOrRowHeader"
-                                      EnableRowVirtualization="True" EnableColumnVirtualization="True"/>
+                                      EnableRowVirtualization="True" EnableColumnVirtualization="True">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="{DynamicResource SubtleBgBrush}"/>
+                                        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="Padding" Value="8,5"/>
+                                        <Setter Property="BorderBrush" Value="{DynamicResource RowBorderBrush}"/>
+                                        <Setter Property="BorderThickness" Value="0,0,1,1"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.RowHeaderStyle>
+                                    <Style TargetType="DataGridRowHeader">
+                                        <Setter Property="Background" Value="{DynamicResource SubtleBgBrush}"/>
+                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                                        <Setter Property="BorderBrush" Value="{DynamicResource RowBorderBrush}"/>
+                                        <Setter Property="BorderThickness" Value="0,0,1,1"/>
+                                    </Style>
+                                </DataGrid.RowHeaderStyle>
+                            </DataGrid>
                         </Grid>
 
                         <!-- 4. Audio / Video MediaElement -->

@@ -19,6 +19,9 @@ public partial class QuickPreviewWindow : Window
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern int MultiByteToWideChar(uint codePage, uint dwFlags, byte[] lpMultiByteStr, int cbMultiByte, char[]? lpWideCharStr, int cchWideChar);
 
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
     private const uint CP_ACP = 0;
 
     public string PreviewedFilePath => _filePath;
@@ -150,6 +153,18 @@ public partial class QuickPreviewWindow : Window
         catch { }
         Left = wa.Left + Math.Max(10, (wa.Width - Width) / 2.0);
         Top = wa.Top + Math.Max(10, (wa.Height - Height) / 2.0);
+    }
+
+    private void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero) SetForegroundWindow(hwnd);
+            Activate();
+            Focus();
+        }
+        catch { }
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -316,7 +331,28 @@ public partial class QuickPreviewWindow : Window
             {
                 try
                 {
-                    _shellHost = new ShellPreviewHost(entry.FullPath, clsid.Value);
+                    _shellHost = new ShellPreviewHost(entry.FullPath, clsid.Value)
+                    {
+                        OnLoadFailed = () =>
+                        {
+                            if (_isClosed) return;
+                            try
+                            {
+                                if (_shellHost != null)
+                                {
+                                    ShellHostContainer.Children.Remove(_shellHost);
+                                    _shellHost.Dispose();
+                                    _shellHost = null;
+                                }
+                            }
+                            catch { }
+                            ShellHostContainer.Visibility = Visibility.Collapsed;
+                            ShowMetadataFallback(
+                                entry,
+                                "系统原生 PDF 预览器加载失败。\n你可以按 Enter 用默认软件打开，或安装轻量开源插件 QuickLook 查看完整 PDF 排版。",
+                                offerQuickLook: true);
+                        }
+                    };
                     ShellHostContainer.Children.Clear();
                     ShellHostContainer.Children.Add(_shellHost);
                     ShellHostContainer.Visibility = Visibility.Visible;
@@ -715,10 +751,17 @@ public partial class QuickPreviewWindow : Window
 
     private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
 
-    private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key is Key.Space or Key.Escape)
         {
+            if (e.Key == Key.Space && MediaPreviewPanel.Visibility == Visibility.Visible)
+            {
+                // Still allow Space to close cleanly; Escape also closes
+                Close();
+                e.Handled = true;
+                return;
+            }
             Close();
             e.Handled = true;
         }

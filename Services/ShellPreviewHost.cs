@@ -68,6 +68,7 @@ public sealed class ShellPreviewHost : HwndHost
     private IStream? _stream;
 
     public bool LoadSucceeded { get; private set; }
+    public Action? OnLoadFailed { get; set; }
 
     public ShellPreviewHost(string filePath, Guid handlerClsid)
     {
@@ -176,6 +177,12 @@ public sealed class ShellPreviewHost : HwndHost
         catch
         {
             CleanupHandler();
+        }
+
+        if (!LoadSucceeded)
+        {
+            var cb = OnLoadFailed;
+            if (cb != null) Dispatcher.BeginInvoke(cb);
         }
 
         return new HandleRef(this, _hostHwnd);

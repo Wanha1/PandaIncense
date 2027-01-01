@@ -72,6 +72,12 @@ public static class DocumentPreviewParser
                 rowsData.Add(rowDict);
             }
 
+            // Trim trailing completely empty rows so Excel preview doesn't show blank space at bottom
+            while (rowsData.Count > 0 && rowsData[^1].Count == 0)
+            {
+                rowsData.RemoveAt(rowsData.Count - 1);
+            }
+
             int colCount = Math.Clamp(maxColIndex + 1, 1, maxCols);
             var dt = new DataTable(sheetName);
             for (int c = 0; c < colCount; c++)
