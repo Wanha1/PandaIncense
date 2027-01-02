@@ -79,10 +79,10 @@ public class WorkbenchConfig
     public double? FloatingDrawerWidth { get; set; }
     public double? FloatingDrawerHeight { get; set; }
 
-    // v3.12.0 默认优先使用熊猫烧香统一内置预览器（WebView2 + Office极速速览 + 双击空格定位）
+    // v3.12.0 默认优先使用熊猫烧香统一内置预览器（WebView2 + 原版排版 + 双击空格定位）
     public bool PreferBuiltInPreview { get; set; } = true;
-    // v3.14.0 默认优先使用零延迟内置 Office 极速预览（Word/Excel 秒开），顶栏可一键切换原版排版并记住偏好
-    public bool PreferFastOfficePreview { get; set; } = true;
+    // v3.14.0-rc2 默认 100% 原格式优先（配合 Office COM 预热池提速 6~8 倍；裸机/异常自动无感切内置引擎，顶栏一键切换并记住偏好）
+    public bool PreferFastOfficePreview { get; set; } = false;
     public bool DismissEverythingHint { get; set; } = false;
 
     // v3.10.0 高频打开频次（用于搜索排序自动加权，上限 120 条防膨胀）
@@ -143,11 +143,11 @@ public static class AppConfigService
 
         bool needSave = false;
 
-        if (cfg.ConfigSchemaVersion < 3140)
+        if (cfg.ConfigSchemaVersion < 3142)
         {
             cfg.PreferBuiltInPreview = true;
-            cfg.PreferFastOfficePreview = true;
-            cfg.ConfigSchemaVersion = 3140;
+            cfg.PreferFastOfficePreview = false;
+            cfg.ConfigSchemaVersion = 3142;
             needSave = true;
         }
 

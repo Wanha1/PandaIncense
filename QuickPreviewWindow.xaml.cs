@@ -1433,19 +1433,32 @@ public partial class QuickPreviewWindow : Window
             int seq = _loadSeq;
             HideAllPreviewViews();
             DisposeShellHost();
-            ShowLoadingOverlay(
-                "正在加载原版排版...",
-                hasFastBuiltIn ? "系统原版组件渲染中 · 可点右上角「⚡ 极速速览」秒看" : "系统原版组件渲染中，请稍候...",
-                delayMs: immediateLoadingHint ? 0 : 120);
-            FooterPath.Text = $"系统原版预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
 
-            // Allow WPF to render the loading frame before synchronous COM initialization
-            await Task.Delay(35);
-            if (_isClosed || _isHidden || _usingBuiltInMode || seq != _loadSeq) return;
+            bool isWarm = ShellPreviewAnchorPool.HasWarmAnchor(clsid);
+            if (!isWarm)
+            {
+                ShowLoadingOverlay(
+                    "正在启动原版排版引擎...",
+                    hasFastBuiltIn ? "首次预热后同类型文档提速 6~8 倍 · 可点右上角「⚡ 极速速览」" : "首次预热原版预览组件，请稍候...",
+                    delayMs: 0);
+                FooterPath.Text = $"系统原版预览（预热中）  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
+                await ShellPreviewAnchorPool.WarmUpServerAsync(clsid);
+                if (_isClosed || _isHidden || _usingBuiltInMode || seq != _loadSeq) return;
+            }
+            else
+            {
+                ShowLoadingOverlay(
+                    "正在加载原版排版...",
+                    hasFastBuiltIn ? "系统原版组件渲染中 · 可点右上角「⚡ 极速速览」秒看" : "系统原版组件渲染中，请稍候...",
+                    delayMs: immediateLoadingHint ? 0 : 120);
+                FooterPath.Text = $"系统原版预览  ·  {entry.FullPath}   ·   空格 关闭 · 双击空格 打开文件位置 · ←/→ 翻页";
+                await Task.Delay(15);
+                if (_isClosed || _isHidden || _usingBuiltInMode || seq != _loadSeq) return;
+            }
 
             // Safety timeout in case a quirky third-party previewer never fires OnLoadSucceeded
             _shimmerSafetyTimer?.Stop();
-            _shimmerSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(5000) };
+            _shimmerSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(6000) };
             _shimmerSafetyTimer.Tick += (_, _) =>
             {
                 _shimmerSafetyTimer?.Stop();
@@ -1458,6 +1471,7 @@ public partial class QuickPreviewWindow : Window
                 OnLoadSucceeded = () =>
                 {
                     if (_isClosed || _usingBuiltInMode || seq != _loadSeq) return;
+                    ShellPreviewAnchorPool.Touch(clsid);
                     HideLoadingOverlay();
                     WordFlowPreview.Visibility = Visibility.Collapsed;
                     WordFlowPreview.Document = null;
@@ -1652,25 +1666,41 @@ public partial class QuickPreviewWindow : Window
         if (WordExts.Contains(ext) || (isWpsZip && ext == ".wps"))
         {
             int seq = _loadSeq;
-            ShowLoadingOverlay("正在极速渲染文档...", "解析红头字色、内嵌图片与合并表格", delayMs: 120);
+            ShowLoadingOverlay("正在极速渲染文档...", "流式解析红头字色、内嵌图片与合并表格", delayMs: 120);
             string path = entry.FullPath;
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            _ = Task.Run(() =>
             {
-                if (_isClosed || _isHidden || seq != _loadSeq || !_usingBuiltInMode) return;
                 try
                 {
-                    var flowDoc = DocumentPreviewParser.BuildWordFlowDocument(path, _darkTheme);
-                    HideLoadingOverlay();
-                    WordFlowPreview.Document = flowDoc;
-                    WordFlowPreview.Visibility = Visibility.Visible;
-                    FooterPath.Text = ext == ".wps"
-                        ? $"WPS 文档极速预览  ·  {entry.FullPath}  ·  可点右上角「用 Office 副本打开」"
-                        : $"Word 极速排版  ·  {entry.FullPath}  ·  已保留颜色、图片与合并表格";
+                    var model = DocumentPreviewParser.ParseWordPreviewModel(path);
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_isClosed || _isHidden || seq != _loadSeq || !_usingBuiltInMode) return;
+                        try
+                        {
+                            var flowDoc = DocumentPreviewParser.RenderWordPreviewModelToFlowDocument(model, _darkTheme);
+                            HideLoadingOverlay();
+                            WordFlowPreview.Document = flowDoc;
+                            WordFlowPreview.Visibility = Visibility.Visible;
+                            FooterPath.Text = ext == ".wps"
+                                ? $"WPS 文档极速预览  ·  {entry.FullPath}  ·  可点右上角「用 Office 副本打开」"
+                                : $"Word 极速排版  ·  {entry.FullPath}  ·  已保留颜色、图片与合并表格";
+                        }
+                        catch (Exception ex)
+                        {
+                            HideLoadingOverlay();
+                            ShowMetadataFallback(entry, $"文档快速解析失败（{ex.Message}），可按 Enter 用 Word/WPS 打开。");
+                        }
+                    });
                 }
                 catch (Exception ex)
                 {
-                    HideLoadingOverlay();
-                    ShowMetadataFallback(entry, $"文档快速解析失败（{ex.Message}），可按 Enter 用 Word/WPS 打开。");
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_isClosed || _isHidden || seq != _loadSeq || !_usingBuiltInMode) return;
+                        HideLoadingOverlay();
+                        ShowMetadataFallback(entry, $"文档快速解析失败（{ex.Message}），可按 Enter 用 Word/WPS 打开。");
+                    });
                 }
             });
             return;
@@ -1678,7 +1708,42 @@ public partial class QuickPreviewWindow : Window
 
         if (PptExts.Contains(ext) || (isWpsZip && ext == ".dps"))
         {
-            LoadTextAsync(() => DocumentPreviewParser.ParsePowerPoint(entry.FullPath), entry, "PPT 大纲速览");
+            int seq = _loadSeq;
+            ShowLoadingOverlay("正在解析演示文稿...", "提取封面、幻灯片图文与内嵌配图", delayMs: 120);
+            string path = entry.FullPath;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var model = DocumentPreviewParser.ParsePowerPointPreviewModel(path);
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_isClosed || _isHidden || seq != _loadSeq || !_usingBuiltInMode) return;
+                        try
+                        {
+                            var flowDoc = DocumentPreviewParser.RenderPowerPointFlowDocument(model, _darkTheme);
+                            HideLoadingOverlay();
+                            WordFlowPreview.Document = flowDoc;
+                            WordFlowPreview.Visibility = Visibility.Visible;
+                            FooterPath.Text = $"PPT 图文速览（共 {model.TotalSlides} 页 · 含 {model.ImagesCount} 张配图）  ·  {entry.FullPath}";
+                        }
+                        catch (Exception ex)
+                        {
+                            HideLoadingOverlay();
+                            ShowMetadataFallback(entry, $"PPT 快速解析失败（{ex.Message}），可按 Enter 用默认软件打开。");
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_isClosed || _isHidden || seq != _loadSeq || !_usingBuiltInMode) return;
+                        HideLoadingOverlay();
+                        ShowMetadataFallback(entry, $"PPT 快速解析失败（{ex.Message}），可按 Enter 用默认软件打开。");
+                    });
+                }
+            });
             return;
         }
 

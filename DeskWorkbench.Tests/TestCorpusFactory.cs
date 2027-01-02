@@ -64,7 +64,7 @@ public sealed class TestCorpusFactory : IDisposable
 
         DocxPath = CreateDocx("sample_redheader.docx", PngSmallPath);
         XlsxPath = CreateXlsx("sample_multish.xlsx");
-        PptxPath = CreatePptx("sample_deck.pptx");
+        PptxPath = CreatePptx("sample_deck.pptx", PngSmallPath);
         CsvUtf8Path = CreateCsvUtf8("sample_utf8.csv");
         CsvGbkPath = CreateCsvGbk("sample_gbk.csv");
         TsvPath = CreateTsv("sample.tsv");
@@ -187,6 +187,27 @@ public sealed class TestCorpusFactory : IDisposable
         using var fs = File.Create(p);
         using var zip = new ZipArchive(fs, ZipArchiveMode.Create);
 
+        WriteZipText(zip, "[Content_Types].xml", """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+              <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+              <Default Extension="xml" ContentType="application/xml"/>
+              <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+              <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+              <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+              <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+              <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+              <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
+            </Types>
+            """);
+
+        WriteZipText(zip, "_rels/.rels", """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+            </Relationships>
+            """);
+
         WriteZipText(zip, "xl/workbook.xml", """
             <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
             <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -266,20 +287,37 @@ public sealed class TestCorpusFactory : IDisposable
         return p;
     }
 
-    private string CreatePptx(string name)
+    private string CreatePptx(string name, string embeddedPngPath)
     {
         string p = Path.Combine(RootDir, name);
         using var fs = File.Create(p);
         using var zip = new ZipArchive(fs, ZipArchiveMode.Create);
+
+        var imgEntry = zip.CreateEntry("ppt/media/image1.png");
+        using (var es = imgEntry.Open())
+        using (var src = File.OpenRead(embeddedPngPath))
+        {
+            src.CopyTo(es);
+        }
+
+        WriteZipText(zip, "ppt/slides/_rels/slide1.xml.rels", """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>
+            </Relationships>
+            """);
+
         for (int i = 1; i <= 3; i++)
         {
+            string imgXml = i == 1 ? "<p:pic><p:blipFill><a:blip r:embed=\"rId1\"/></p:blipFill></p:pic>" : string.Empty;
             WriteZipText(zip, $"ppt/slides/slide{i}.xml", $"""
                 <?xml version="1.0" encoding="UTF-8"?>
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
                        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                   <p:cSld><p:spTree><p:sp><p:txBody>
                     <a:p><a:r><a:t>第{i}页 幻灯片标题 Slide {i}</a:t></a:r></a:p>
-                  </p:txBody></p:sp></p:spTree></p:cSld>
+                  </p:txBody></p:sp>{imgXml}</p:spTree></p:cSld>
                 </p:sld>
                 """);
         }

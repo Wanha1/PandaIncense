@@ -48,7 +48,7 @@ public sealed class ConfigWallpaperUpdaterLayoutTests
     }
 
     [Fact]
-    public void AppConfig_SchemaMigration3140_ClampBounds_AndDedup()
+    public void AppConfig_SchemaMigration3142_ClampBounds_AndDedup()
     {
         string dir = Path.Combine(Path.GetTempPath(), $"PandaIncense_CfgMig_{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
@@ -61,7 +61,7 @@ public sealed class ConfigWallpaperUpdaterLayoutTests
             {
                 ConfigSchemaVersion = 3100,
                 PreferBuiltInPreview = false,
-                PreferFastOfficePreview = false,
+                PreferFastOfficePreview = true,
                 GlassOpacity = 9.99,
                 FontSizeBase = 2.0,
                 ArchiveStaleDays = 9999,
@@ -72,9 +72,9 @@ public sealed class ConfigWallpaperUpdaterLayoutTests
             File.WriteAllText(cfgPath, JsonSerializer.Serialize(old));
 
             var loaded = AppConfigService.LoadFromPaths(cfgPath, bakPath, allowSave: false, detectWxWork: false);
-            loaded.ConfigSchemaVersion.ShouldBe(3140);
+            loaded.ConfigSchemaVersion.ShouldBe(3142);
             loaded.PreferBuiltInPreview.ShouldBeTrue();
-            loaded.PreferFastOfficePreview.ShouldBeTrue();
+            loaded.PreferFastOfficePreview.ShouldBeFalse();
             loaded.GlassOpacity.ShouldBe(0.90, 0.001);
             loaded.FontSizeBase.ShouldBe(11.0, 0.001);
             loaded.ArchiveStaleDays.ShouldBe(60);

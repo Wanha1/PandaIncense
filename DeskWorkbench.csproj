@@ -9,7 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>DeskWorkbench</AssemblyName>
     <RootNamespace>DeskWorkbench</RootNamespace>
-    <Version>3.14.0-rc1</Version>
+    <Version>3.14.0-rc2</Version>
     <AssemblyVersion>3.14.0.0</AssemblyVersion>
     <FileVersion>3.14.0.0</FileVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>

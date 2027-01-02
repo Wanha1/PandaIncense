@@ -1826,6 +1826,7 @@ public partial class MainWindow : Window
             try { _activePreviewWindow.Close(); } catch { }
             _activePreviewWindow = null;
         }
+        ShellPreviewAnchorPool.ReleaseAll();
 
         if (_leftAppsWindow != null)
         {

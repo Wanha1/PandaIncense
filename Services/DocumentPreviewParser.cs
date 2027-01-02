@@ -13,6 +13,7 @@ using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Xml;
 using System.Xml.Linq;
 using DeskWorkbench.Models;
 
@@ -20,6 +21,16 @@ namespace DeskWorkbench.Services;
 
 public sealed record ExcelSheetPreview(string SheetName, DataTable Table, bool Truncated);
 public sealed record ExcelWorkbookPreview(List<ExcelSheetPreview> Sheets, int ActiveSheetIndex);
+
+public sealed record WordRunModel(string Text, bool Bold, bool Italic, double FontSize, string? ColorHex, bool LineBreak);
+public sealed record WordParagraphModel(TextAlignment Alignment, bool IsHeading, List<WordRunModel> Runs, List<BitmapImage> Images, string FallbackText);
+public sealed record WordTableCellModel(string Text, int ColumnSpan, string? FillHex);
+public sealed record WordTableModel(int MaxCols, List<List<WordTableCellModel>> Rows);
+public sealed record WordBlockModel(WordParagraphModel? Paragraph, WordTableModel? Table);
+public sealed record WordPreviewModel(List<WordBlockModel> Blocks, bool Truncated, string? EmptyMessage = null);
+
+public sealed record PptSlideModel(int Number, List<string> Lines, List<BitmapImage> Images);
+public sealed record PptPreviewModel(BitmapImage? CoverThumbnail, List<PptSlideModel> Slides, int TotalSlides, int ImagesCount, string? EmptyMessage = null);
 
 /// <summary>
 /// Zero-dependency OpenXML / Apple iWork / Archive / Legacy OLE2 / Directory parser for PandaIncense built-in Space preview (v3.11.0).
@@ -135,40 +146,50 @@ public static class DocumentPreviewParser
             if (entry == null) continue;
 
             using var stream = entry.Open();
-            var doc = XDocument.Load(stream);
             var rowsData = new List<Dictionary<int, string>>();
             int maxColIndex = -1;
             bool truncated = false;
 
-            foreach (var rowEl in doc.Descendants(NsSpreadsheet + "row"))
+            using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, IgnoreWhitespace = true });
+            bool advance = reader.Read();
+            while (advance)
             {
-                if (rowsData.Count >= maxRows)
+                if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "row")
                 {
-                    truncated = true;
-                    break;
-                }
-
-                var rowDict = new Dictionary<int, string>();
-                int fallbackCol = 0;
-                foreach (var cEl in rowEl.Elements(NsSpreadsheet + "c"))
-                {
-                    string? refAttr = (string?)cEl.Attribute("r");
-                    int colIdx = !string.IsNullOrEmpty(refAttr) ? ParseColumnIndex(refAttr) : fallbackCol;
-                    fallbackCol = colIdx + 1;
-                    if (colIdx < 0 || colIdx >= maxCols)
+                    if (rowsData.Count >= maxRows)
                     {
-                        if (colIdx >= maxCols) truncated = true;
-                        continue;
+                        truncated = true;
+                        break;
                     }
 
-                    string val = ExtractCellValue(cEl, sharedStrings, xfFormats);
-                    if (!string.IsNullOrEmpty(val))
+                    var rowEl = XNode.ReadFrom(reader) as XElement;
+                    advance = !reader.EOF;
+                    if (rowEl == null) continue;
+
+                    var rowDict = new Dictionary<int, string>();
+                    int fallbackCol = 0;
+                    foreach (var cEl in rowEl.Elements(NsSpreadsheet + "c"))
                     {
-                        rowDict[colIdx] = val;
-                        if (colIdx > maxColIndex) maxColIndex = colIdx;
+                        string? refAttr = (string?)cEl.Attribute("r");
+                        int colIdx = !string.IsNullOrEmpty(refAttr) ? ParseColumnIndex(refAttr) : fallbackCol;
+                        fallbackCol = colIdx + 1;
+                        if (colIdx < 0 || colIdx >= maxCols)
+                        {
+                            if (colIdx >= maxCols) truncated = true;
+                            continue;
+                        }
+
+                        string val = ExtractCellValue(cEl, sharedStrings, xfFormats);
+                        if (!string.IsNullOrEmpty(val))
+                        {
+                            rowDict[colIdx] = val;
+                            if (colIdx > maxColIndex) maxColIndex = colIdx;
+                        }
                     }
+                    rowsData.Add(rowDict);
+                    continue;
                 }
-                rowsData.Add(rowDict);
+                advance = reader.Read();
             }
 
             // Trim trailing completely empty rows so Excel preview doesn't show blank space at bottom
@@ -210,15 +231,24 @@ public static class DocumentPreviewParser
         try
         {
             using var stream = ssEntry.Open();
-            var doc = XDocument.Load(stream);
-            foreach (var si in doc.Descendants(NsSpreadsheet + "si"))
+            using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, IgnoreWhitespace = false });
+            bool advance = reader.Read();
+            while (advance)
             {
-                var sb = new StringBuilder();
-                foreach (var t in si.Descendants(NsSpreadsheet + "t"))
+                if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "si")
                 {
-                    sb.Append(t.Value);
+                    var si = XNode.ReadFrom(reader) as XElement;
+                    advance = !reader.EOF;
+                    if (si == null) continue;
+                    var sb = new StringBuilder();
+                    foreach (var t in si.Descendants(NsSpreadsheet + "t"))
+                    {
+                        sb.Append(t.Value);
+                    }
+                    list.Add(sb.ToString());
+                    continue;
                 }
-                list.Add(sb.ToString());
+                advance = reader.Read();
             }
         }
         catch { }
@@ -514,6 +544,203 @@ public static class DocumentPreviewParser
     /// </summary>
     public static FlowDocument BuildWordFlowDocument(string path, bool darkTheme, int maxBlocks = 260)
     {
+        var model = ParseWordPreviewModel(path, maxBlocks);
+        return RenderWordPreviewModelToFlowDocument(model, darkTheme);
+    }
+
+    /// <summary>
+    /// Thread-safe streaming Word parser (runs on background thread so 90MB+ .docx files never freeze WPF UI).
+    /// </summary>
+    public static WordPreviewModel ParseWordPreviewModel(string path, int maxBlocks = 260)
+    {
+        var blocks = new List<WordBlockModel>();
+        bool truncated = false;
+
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
+        var entry = zip.GetEntry("word/document.xml");
+        if (entry == null)
+        {
+            return new WordPreviewModel(blocks, false, "未找到 Word 正文内容（word/document.xml）");
+        }
+
+        var relMap = ReadWordRelationships(zip);
+        int embeddedImagesAdded = 0;
+
+        using var stream = entry.Open();
+        using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, IgnoreWhitespace = true });
+
+        bool enteredBody = false;
+        int bodyDepth = -1;
+        bool advance = reader.Read();
+        while (advance)
+        {
+            if (!enteredBody)
+            {
+                if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "body")
+                {
+                    enteredBody = true;
+                    bodyDepth = reader.Depth;
+                }
+                advance = reader.Read();
+                continue;
+            }
+            if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == bodyDepth && reader.LocalName == "body")
+            {
+                break;
+            }
+            if (reader.NodeType != XmlNodeType.Element || reader.Depth != bodyDepth + 1 || reader.LocalName is not ("p" or "tbl"))
+            {
+                advance = reader.Read();
+                continue;
+            }
+            if (blocks.Count >= maxBlocks)
+            {
+                truncated = true;
+                break;
+            }
+
+            var el = XNode.ReadFrom(reader) as XElement;
+            advance = !reader.EOF;
+            if (el == null) continue;
+
+            if (el.Name == NsWord + "p")
+            {
+                var images = new List<BitmapImage>();
+                if (embeddedImagesAdded < 16)
+                {
+                    var rIds = el.Descendants()
+                        .Select(d => d.Name.LocalName switch
+                        {
+                            "blip" => (string?)d.Attribute(NsRel + "embed"),
+                            "imagedata" => (string?)d.Attribute(NsRel + "id"),
+                            _ => null
+                        })
+                        .Where(id => !string.IsNullOrEmpty(id))
+                        .Distinct()
+                        .ToList();
+
+                    foreach (var rId in rIds)
+                    {
+                        if (embeddedImagesAdded >= 16) break;
+                        if (rId != null && relMap.TryGetValue(rId, out var imgPath))
+                        {
+                            var bmp = TryLoadZipImage(zip, imgPath, decodeWidth: 900, maxBytes: 3 * 1024 * 1024);
+                            if (bmp != null)
+                            {
+                                images.Add(bmp);
+                                embeddedImagesAdded++;
+                            }
+                        }
+                    }
+                }
+
+                string rawPlain = string.Concat(el.Descendants(NsWord + "t").Select(t => t.Value)).TrimEnd();
+                if (string.IsNullOrWhiteSpace(rawPlain) && images.Count == 0) continue;
+
+                var pPr = el.Element(NsWord + "pPr");
+                string? styleVal = (string?)pPr?.Element(NsWord + "pStyle")?.Attribute(NsWord + "val");
+                string? jcVal = ((string?)pPr?.Element(NsWord + "jc")?.Attribute(NsWord + "val"))?.ToLowerInvariant();
+                bool isHeadingStyle = !string.IsNullOrEmpty(styleVal) &&
+                    (styleVal.Contains("Heading", StringComparison.OrdinalIgnoreCase)
+                     || styleVal.Contains("Title", StringComparison.OrdinalIgnoreCase)
+                     || styleVal.Contains("标题", StringComparison.OrdinalIgnoreCase));
+
+                var alignment = jcVal switch
+                {
+                    "center" => TextAlignment.Center,
+                    "right" or "end" => TextAlignment.Right,
+                    "both" or "distribute" => TextAlignment.Justify,
+                    _ => TextAlignment.Left
+                };
+
+                var runs = new List<WordRunModel>();
+                if (!string.IsNullOrWhiteSpace(rawPlain))
+                {
+                    foreach (var child in el.Descendants(NsWord + "r"))
+                    {
+                        string runText = string.Concat(child.Elements(NsWord + "t").Select(t => t.Value));
+                        bool hasBreak = child.Elements(NsWord + "br").Any();
+                        if (runText.Length == 0 && !hasBreak) continue;
+
+                        var rPr = child.Element(NsWord + "rPr");
+                        bool isBold = isHeadingStyle || (rPr?.Element(NsWord + "b") != null &&
+                            !string.Equals((string?)rPr.Element(NsWord + "b")?.Attribute(NsWord + "val"), "0", StringComparison.Ordinal));
+                        bool isItalic = rPr?.Element(NsWord + "i") != null &&
+                            !string.Equals((string?)rPr.Element(NsWord + "i")?.Attribute(NsWord + "val"), "0", StringComparison.Ordinal);
+                        double fontSize = isHeadingStyle ? 15.0 : 12.6;
+                        if (int.TryParse((string?)rPr?.Element(NsWord + "sz")?.Attribute(NsWord + "val"), out int halfPts) && halfPts > 0)
+                        {
+                            fontSize = Math.Clamp(halfPts / 2.0, 11.0, 22.0);
+                        }
+                        string? hexColor = (string?)rPr?.Element(NsWord + "color")?.Attribute(NsWord + "val");
+                        runs.Add(new WordRunModel(runText, isBold, isItalic, fontSize, hexColor, hasBreak));
+                    }
+                }
+
+                blocks.Add(new WordBlockModel(new WordParagraphModel(alignment, isHeadingStyle, runs, images, rawPlain), null));
+            }
+            else if (el.Name == NsWord + "tbl")
+            {
+                var tblModel = ParseWordTableModel(el);
+                if (tblModel != null) blocks.Add(new WordBlockModel(null, tblModel));
+            }
+        }
+
+        return new WordPreviewModel(
+            blocks,
+            truncated,
+            blocks.Count == 0 ? "（文档为空或仅包含矢量图形，可点右上角「📄 原版排版」查看）" : null);
+    }
+
+    private static WordTableModel? ParseWordTableModel(XElement tblEl)
+    {
+        var trList = tblEl.Elements(NsWord + "tr").Take(60).ToList();
+        if (trList.Count == 0) return null;
+
+        int maxCols = 1;
+        foreach (var tr in trList)
+        {
+            int rowCols = 0;
+            foreach (var tc in tr.Elements(NsWord + "tc"))
+            {
+                int span = 1;
+                string? gs = (string?)tc.Element(NsWord + "tcPr")?.Element(NsWord + "gridSpan")?.Attribute(NsWord + "val");
+                if (int.TryParse(gs, out int parsedSpan) && parsedSpan > 1) span = Math.Min(parsedSpan, 24);
+                rowCols += span;
+            }
+            if (rowCols > maxCols) maxCols = rowCols;
+        }
+        maxCols = Math.Clamp(maxCols, 1, 20);
+
+        var rows = new List<List<WordTableCellModel>>(trList.Count);
+        foreach (var tr in trList)
+        {
+            var rowCells = new List<WordTableCellModel>();
+            int colUsed = 0;
+            foreach (var tc in tr.Elements(NsWord + "tc"))
+            {
+                if (colUsed >= maxCols) break;
+                var tcPr = tc.Element(NsWord + "tcPr");
+                int span = 1;
+                string? gs = (string?)tcPr?.Element(NsWord + "gridSpan")?.Attribute(NsWord + "val");
+                if (int.TryParse(gs, out int parsedSpan) && parsedSpan > 1) span = Math.Min(parsedSpan, maxCols - colUsed);
+
+                var paraTexts = tc.Elements(NsWord + "p")
+                    .Select(p => string.Concat(p.Descendants(NsWord + "t").Select(t => t.Value)).Trim())
+                    .Where(s => s.Length > 0);
+                string cellText = string.Join("\n", paraTexts);
+                string? fillHex = (string?)tcPr?.Element(NsWord + "shd")?.Attribute(NsWord + "fill");
+                rowCells.Add(new WordTableCellModel(cellText, span, fillHex));
+                colUsed += span;
+            }
+            rows.Add(rowCells);
+        }
+        return new WordTableModel(maxCols, rows);
+    }
+
+    public static FlowDocument RenderWordPreviewModelToFlowDocument(WordPreviewModel model, bool darkTheme)
+    {
         var doc = new FlowDocument
         {
             FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI"),
@@ -533,161 +760,138 @@ public static class DocumentPreviewParser
 
         doc.Foreground = textBrush;
 
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
-        var entry = zip.GetEntry("word/document.xml");
-        if (entry == null)
+        if (!string.IsNullOrEmpty(model.EmptyMessage) && model.Blocks.Count == 0)
         {
-            doc.Blocks.Add(new Paragraph(new Run("未找到 Word 正文内容（word/document.xml）")) { Foreground = mutedBrush });
+            doc.Blocks.Add(new Paragraph(new Run(model.EmptyMessage)) { Foreground = mutedBrush });
             return doc;
         }
 
-        var relMap = ReadWordRelationships(zip);
-        int embeddedImagesAdded = 0;
-
-        using var stream = entry.Open();
-        var xDoc = XDocument.Load(stream);
-        var body = xDoc.Descendants(NsWord + "body").FirstOrDefault();
-        if (body == null) return doc;
-
-        int blocks = 0;
-        foreach (var el in body.Elements())
+        foreach (var block in model.Blocks)
         {
-            if (blocks++ >= maxBlocks)
+            if (block.Paragraph != null)
             {
-                doc.Blocks.Add(new Paragraph(new Run("... 文档内容较长，仅快速渲染前部章节。点右上角「📄 原版排版」或按 Enter 查看完整文档。"))
+                var pm = block.Paragraph;
+                foreach (var bmp in pm.Images)
                 {
-                    Foreground = mutedBrush,
-                    FontSize = 11.5,
-                    Margin = new Thickness(0, 12, 0, 0)
-                });
-                break;
-            }
-
-            if (el.Name == NsWord + "p")
-            {
-                // Extract embedded images inside this paragraph (up to 16 images, max 2 MB each)
-                if (embeddedImagesAdded < 16)
-                {
-                    var rIds = el.Descendants()
-                        .Select(d => d.Name.LocalName switch
-                        {
-                            "blip" => (string?)d.Attribute(NsRel + "embed"),
-                            "imagedata" => (string?)d.Attribute(NsRel + "id"),
-                            _ => null
-                        })
-                        .Where(id => !string.IsNullOrEmpty(id))
-                        .Distinct()
-                        .ToList();
-
-                    foreach (var rId in rIds)
+                    var imgControl = new System.Windows.Controls.Image
                     {
-                        if (embeddedImagesAdded >= 16) break;
-                        if (rId != null && relMap.TryGetValue(rId, out var imgPath))
-                        {
-                            var bmp = TryLoadZipImage(zip, imgPath, decodeWidth: 900, maxBytes: 2 * 1024 * 1024);
-                            if (bmp != null)
-                            {
-                                var imgControl = new System.Windows.Controls.Image
-                                {
-                                    Source = bmp,
-                                    MaxHeight = 420,
-                                    Stretch = Stretch.Uniform,
-                                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-                                    Margin = new Thickness(0, 6, 0, 8)
-                                };
-                                RenderOptions.SetBitmapScalingMode(imgControl, BitmapScalingMode.HighQuality);
-                                doc.Blocks.Add(new BlockUIContainer(imgControl));
-                                embeddedImagesAdded++;
-                            }
-                        }
-                    }
+                        Source = bmp,
+                        MaxHeight = 420,
+                        Stretch = Stretch.Uniform,
+                        HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                        Margin = new Thickness(0, 6, 0, 8)
+                    };
+                    RenderOptions.SetBitmapScalingMode(imgControl, BitmapScalingMode.HighQuality);
+                    doc.Blocks.Add(new BlockUIContainer(imgControl));
                 }
 
-                string rawPlain = string.Concat(el.Descendants(NsWord + "t").Select(t => t.Value)).TrimEnd();
-                if (string.IsNullOrWhiteSpace(rawPlain)) continue;
-
-                var pPr = el.Element(NsWord + "pPr");
-                string? styleVal = (string?)pPr?.Element(NsWord + "pStyle")?.Attribute(NsWord + "val");
-                string? jcVal = ((string?)pPr?.Element(NsWord + "jc")?.Attribute(NsWord + "val"))?.ToLowerInvariant();
-                bool isHeadingStyle = !string.IsNullOrEmpty(styleVal) &&
-                    (styleVal.Contains("Heading", StringComparison.OrdinalIgnoreCase)
-                     || styleVal.Contains("Title", StringComparison.OrdinalIgnoreCase)
-                     || styleVal.Contains("标题", StringComparison.OrdinalIgnoreCase));
+                if (string.IsNullOrWhiteSpace(pm.FallbackText)) continue;
 
                 var p = new Paragraph
                 {
-                    Margin = isHeadingStyle ? new Thickness(0, 10, 0, 4) : new Thickness(0, 1.5, 0, 3),
-                    TextAlignment = jcVal switch
-                    {
-                        "center" => TextAlignment.Center,
-                        "right" or "end" => TextAlignment.Right,
-                        "both" or "distribute" => TextAlignment.Justify,
-                        _ => TextAlignment.Left
-                    }
+                    Margin = pm.IsHeading ? new Thickness(0, 10, 0, 4) : new Thickness(0, 1.5, 0, 3),
+                    TextAlignment = pm.Alignment
                 };
-
-                bool addedAnyRun = false;
-                foreach (var child in el.Descendants(NsWord + "r"))
+                bool addedAny = false;
+                foreach (var rm in pm.Runs)
                 {
-                    string runText = string.Concat(child.Elements(NsWord + "t").Select(t => t.Value));
-                    bool hasBreak = child.Elements(NsWord + "br").Any();
-                    if (runText.Length == 0 && !hasBreak) continue;
-
-                    var rPr = child.Element(NsWord + "rPr");
-                    bool isBold = isHeadingStyle || (rPr?.Element(NsWord + "b") != null &&
-                        !string.Equals((string?)rPr.Element(NsWord + "b")?.Attribute(NsWord + "val"), "0", StringComparison.Ordinal));
-                    bool isItalic = rPr?.Element(NsWord + "i") != null &&
-                        !string.Equals((string?)rPr.Element(NsWord + "i")?.Attribute(NsWord + "val"), "0", StringComparison.Ordinal);
-
-                    double fontSize = isHeadingStyle ? 15.0 : 12.6;
-                    if (int.TryParse((string?)rPr?.Element(NsWord + "sz")?.Attribute(NsWord + "val"), out int halfPts) && halfPts > 0)
-                    {
-                        fontSize = Math.Clamp(halfPts / 2.0, 11.0, 22.0);
-                    }
-
-                    System.Windows.Media.Brush fg = isHeadingStyle ? headingBrush : textBrush;
-                    string? hexColor = (string?)rPr?.Element(NsWord + "color")?.Attribute(NsWord + "val");
-                    if (!string.IsNullOrWhiteSpace(hexColor) && TryResolveVividRunBrush(hexColor, darkTheme, out var customBrush))
+                    System.Windows.Media.Brush fg = pm.IsHeading ? headingBrush : textBrush;
+                    if (!string.IsNullOrWhiteSpace(rm.ColorHex) && TryResolveVividRunBrush(rm.ColorHex, darkTheme, out var customBrush))
                     {
                         fg = customBrush;
                     }
-
-                    if (runText.Length > 0)
+                    if (rm.Text.Length > 0)
                     {
-                        p.Inlines.Add(new Run(runText)
+                        p.Inlines.Add(new Run(rm.Text)
                         {
-                            FontWeight = isBold ? FontWeights.Bold : FontWeights.Normal,
-                            FontStyle = isItalic ? FontStyles.Italic : FontStyles.Normal,
-                            FontSize = fontSize,
+                            FontWeight = rm.Bold ? FontWeights.Bold : FontWeights.Normal,
+                            FontStyle = rm.Italic ? FontStyles.Italic : FontStyles.Normal,
+                            FontSize = rm.FontSize,
                             Foreground = fg
                         });
-                        addedAnyRun = true;
+                        addedAny = true;
                     }
-                    if (hasBreak)
+                    if (rm.LineBreak)
                     {
                         p.Inlines.Add(new LineBreak());
-                        addedAnyRun = true;
+                        addedAny = true;
                     }
                 }
-
-                if (!addedAnyRun)
+                if (!addedAny)
                 {
-                    p.Inlines.Add(new Run(rawPlain) { FontSize = isHeadingStyle ? 14.5 : 12.6, Foreground = isHeadingStyle ? headingBrush : textBrush });
+                    p.Inlines.Add(new Run(pm.FallbackText) { FontSize = pm.IsHeading ? 14.5 : 12.6, Foreground = pm.IsHeading ? headingBrush : textBrush });
                 }
                 doc.Blocks.Add(p);
             }
-            else if (el.Name == NsWord + "tbl")
+            else if (block.Table != null)
             {
-                var table = BuildWordTable(el, textBrush, borderBrush, headerBgBrush, altRowBgBrush, darkTheme);
-                if (table != null) doc.Blocks.Add(table);
+                var tm = block.Table;
+                var table = new Table
+                {
+                    CellSpacing = 0,
+                    Margin = new Thickness(0, 6, 0, 10),
+                    BorderBrush = borderBrush,
+                    BorderThickness = new Thickness(0.75)
+                };
+                for (int c = 0; c < tm.MaxCols; c++) table.Columns.Add(new TableColumn());
+                var rg = new TableRowGroup();
+                for (int r = 0; r < tm.Rows.Count; r++)
+                {
+                    var row = new TableRow
+                    {
+                        Background = r == 0 ? headerBgBrush : (r % 2 == 1 ? altRowBgBrush : System.Windows.Media.Brushes.Transparent)
+                    };
+                    foreach (var cm in tm.Rows[r])
+                    {
+                        System.Windows.Media.Brush? cellBg = null;
+                        if (!string.IsNullOrWhiteSpace(cm.FillHex) &&
+                            !string.Equals(cm.FillHex, "auto", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(cm.FillHex, "FFFFFF", StringComparison.OrdinalIgnoreCase) &&
+                            cm.FillHex.Length == 6)
+                        {
+                            try
+                            {
+                                var fc = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#" + cm.FillHex);
+                                var sb = new SolidColorBrush(System.Windows.Media.Color.FromArgb((byte)(darkTheme ? 0x38 : 0x55), fc.R, fc.G, fc.B));
+                                sb.Freeze();
+                                cellBg = sb;
+                            }
+                            catch { }
+                        }
+                        var cell = new TableCell(new Paragraph(new Run(cm.Text))
+                        {
+                            Margin = new Thickness(0),
+                            FontSize = 11.4,
+                            LineHeight = 16.5,
+                            FontWeight = r == 0 ? FontWeights.SemiBold : FontWeights.Normal,
+                            Foreground = textBrush
+                        })
+                        {
+                            ColumnSpan = cm.ColumnSpan,
+                            BorderBrush = borderBrush,
+                            BorderThickness = new Thickness(0.5),
+                            Padding = new Thickness(6, 4, 6, 4)
+                        };
+                        if (cellBg != null) cell.Background = cellBg;
+                        row.Cells.Add(cell);
+                    }
+                    rg.Rows.Add(row);
+                }
+                table.RowGroups.Add(rg);
+                doc.Blocks.Add(table);
             }
         }
 
-        if (doc.Blocks.Count == 0)
+        if (model.Truncated)
         {
-            doc.Blocks.Add(new Paragraph(new Run("（文档为空或仅包含矢量图形，可点右上角「📄 原版排版」查看）")) { Foreground = mutedBrush });
+            doc.Blocks.Add(new Paragraph(new Run("... 文档内容较长，仅快速渲染前部章节。点右上角「📄 原版排版」或按 Enter 查看完整文档。"))
+            {
+                Foreground = mutedBrush,
+                FontSize = 11.5,
+                Margin = new Thickness(0, 12, 0, 0)
+            });
         }
+
         return doc;
     }
 
@@ -921,6 +1125,203 @@ public static class DocumentPreviewParser
             sb.AppendLine();
         }
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Thread-safe zero-install PowerPoint preview model extracting cover thumbnail, text lines,
+    /// and embedded slide raster images so image-heavy training decks render cleanly without Office.
+    /// </summary>
+    public static PptPreviewModel ParsePowerPointPreviewModel(string path, int maxSlides = 30, int maxImages = 18)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
+
+        BitmapImage? cover = TryLoadZipImage(zip, "docProps/thumbnail.jpeg", 960, 4 * 1024 * 1024)
+            ?? TryLoadZipImage(zip, "docProps/thumbnail.jpg", 960, 4 * 1024 * 1024)
+            ?? TryLoadZipImage(zip, "docProps/thumbnail.png", 960, 4 * 1024 * 1024);
+
+        var allSlides = zip.Entries
+            .Select(e =>
+            {
+                var m = Regex.Match(e.FullName, @"^ppt/slides/slide(\d+)\.xml$", RegexOptions.IgnoreCase);
+                return m.Success ? (Entry: e, Num: int.Parse(m.Groups[1].Value)) : (Entry: null!, Num: -1);
+            })
+            .Where(x => x.Num > 0)
+            .OrderBy(x => x.Num)
+            .ToList();
+
+        if (allSlides.Count == 0 && cover == null)
+        {
+            return new PptPreviewModel(null, new List<PptSlideModel>(), 0, 0, "未检测到幻灯片内容");
+        }
+
+        int imagesCount = cover != null ? 1 : 0;
+        var slides = new List<PptSlideModel>();
+        var allowedImgExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp" };
+
+        foreach (var (entry, num) in allSlides.Take(maxSlides))
+        {
+            var lines = new List<string>();
+            var slideImages = new List<BitmapImage>();
+
+            using (var stream = entry.Open())
+            {
+                var doc = XDocument.Load(stream);
+                foreach (var p in doc.Descendants(NsDrawing + "p"))
+                {
+                    string line = string.Concat(p.Descendants(NsDrawing + "t").Select(t => t.Value)).Trim();
+                    if (!string.IsNullOrEmpty(line)) lines.Add(line);
+                }
+
+                if (imagesCount < maxImages)
+                {
+                    var relEntry = zip.GetEntry($"ppt/slides/_rels/slide{num}.xml.rels");
+                    if (relEntry != null)
+                    {
+                        var relMap = new Dictionary<string, string>(StringComparer.Ordinal);
+                        try
+                        {
+                            using var rs = relEntry.Open();
+                            var rDoc = XDocument.Load(rs);
+                            foreach (var rel in rDoc.Descendants().Where(x => x.Name.LocalName == "Relationship"))
+                            {
+                                string? id = (string?)rel.Attribute("Id");
+                                string? target = (string?)rel.Attribute("Target");
+                                if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(target)) continue;
+                                string norm = target.Replace('\\', '/');
+                                if (norm.StartsWith("../", StringComparison.Ordinal)) norm = "ppt/" + norm[3..];
+                                else if (!norm.StartsWith("ppt/", StringComparison.OrdinalIgnoreCase)) norm = "ppt/slides/" + norm.TrimStart('/');
+                                relMap[id] = norm;
+                            }
+                        }
+                        catch { }
+
+                        var rIds = doc.Descendants()
+                            .Where(d => d.Name.LocalName == "blip")
+                            .Select(d => (string?)d.Attribute(NsRel + "embed"))
+                            .Where(id => !string.IsNullOrEmpty(id))
+                            .Distinct()
+                            .ToList();
+
+                        foreach (var rId in rIds)
+                        {
+                            if (imagesCount >= maxImages) break;
+                            if (rId != null && relMap.TryGetValue(rId, out var imgPath) &&
+                                allowedImgExts.Contains(Path.GetExtension(imgPath)))
+                            {
+                                var bmp = TryLoadZipImage(zip, imgPath, decodeWidth: 900, maxBytes: 4 * 1024 * 1024);
+                                if (bmp != null)
+                                {
+                                    slideImages.Add(bmp);
+                                    imagesCount++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            slides.Add(new PptSlideModel(num, lines, slideImages));
+        }
+
+        return new PptPreviewModel(cover, slides, allSlides.Count, imagesCount);
+    }
+
+    public static FlowDocument RenderPowerPointFlowDocument(PptPreviewModel model, bool darkTheme)
+    {
+        var doc = new FlowDocument
+        {
+            FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI"),
+            FontSize = 13.0,
+            PagePadding = new Thickness(20, 14, 20, 20),
+            LineHeight = 22.0,
+            ColumnWidth = double.PositiveInfinity
+        };
+
+        var textBrush = new SolidColorBrush(darkTheme ? System.Windows.Media.Color.FromRgb(0xEC, 0xF0, 0xF5) : System.Windows.Media.Color.FromRgb(0x1E, 0x29, 0x3B));
+        var headingBrush = new SolidColorBrush(darkTheme ? System.Windows.Media.Color.FromRgb(0xF5, 0xC4, 0x51) : System.Windows.Media.Color.FromRgb(0x02, 0x84, 0xC7));
+        var mutedBrush = new SolidColorBrush(darkTheme ? System.Windows.Media.Color.FromRgb(0x94, 0xA3, 0xB8) : System.Windows.Media.Color.FromRgb(0x64, 0x74, 0x8B));
+        var dividerBrush = new SolidColorBrush(darkTheme ? System.Windows.Media.Color.FromArgb(0x40, 0x94, 0xA3, 0xB8) : System.Windows.Media.Color.FromArgb(0x40, 0x64, 0x74, 0x8B));
+        textBrush.Freeze(); headingBrush.Freeze(); mutedBrush.Freeze(); dividerBrush.Freeze();
+        doc.Foreground = textBrush;
+
+        if (!string.IsNullOrEmpty(model.EmptyMessage) && model.Slides.Count == 0 && model.CoverThumbnail == null)
+        {
+            doc.Blocks.Add(new Paragraph(new Run(model.EmptyMessage)) { Foreground = mutedBrush });
+            return doc;
+        }
+
+        if (model.CoverThumbnail != null)
+        {
+            doc.Blocks.Add(new Paragraph(new Run($"幻灯片封面（共 {model.TotalSlides} 页）"))
+            {
+                Foreground = headingBrush,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 14.0,
+                Margin = new Thickness(0, 2, 0, 6)
+            });
+            var coverImg = new System.Windows.Controls.Image
+            {
+                Source = model.CoverThumbnail,
+                MaxHeight = 360,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+            RenderOptions.SetBitmapScalingMode(coverImg, BitmapScalingMode.HighQuality);
+            doc.Blocks.Add(new BlockUIContainer(coverImg));
+        }
+
+        foreach (var s in model.Slides)
+        {
+            doc.Blocks.Add(new Paragraph(new Run($"── 第 {s.Number} 页 ──"))
+            {
+                Foreground = headingBrush,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 13.5,
+                Margin = new Thickness(0, 12, 0, 4),
+                BorderBrush = dividerBrush,
+                BorderThickness = new Thickness(0, 0, 0, 0.75),
+                Padding = new Thickness(0, 0, 0, 2)
+            });
+
+            foreach (var bmp in s.Images)
+            {
+                var img = new System.Windows.Controls.Image
+                {
+                    Source = bmp,
+                    MaxHeight = 360,
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 4, 0, 6)
+                };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                doc.Blocks.Add(new BlockUIContainer(img));
+            }
+
+            if (s.Lines.Count == 0 && s.Images.Count == 0)
+            {
+                doc.Blocks.Add(new Paragraph(new Run("（本页无可读文字或仅含矢量形状）")) { Foreground = mutedBrush, FontSize = 11.5 });
+            }
+            else
+            {
+                foreach (var line in s.Lines)
+                {
+                    doc.Blocks.Add(new Paragraph(new Run(line)) { Margin = new Thickness(0, 1.5, 0, 2.5), FontSize = 12.6 });
+                }
+            }
+        }
+
+        if (model.TotalSlides > model.Slides.Count)
+        {
+            doc.Blocks.Add(new Paragraph(new Run($"... 其余 {model.TotalSlides - model.Slides.Count} 页已省略，点右上角「📄 原版排版」或按 Enter 查看完整演示文稿。"))
+            {
+                Foreground = mutedBrush,
+                FontSize = 11.5,
+                Margin = new Thickness(0, 12, 0, 0)
+            });
+        }
+        return doc;
     }
 
     public static string ParseZipArchive(string path, int maxEntries = 250)

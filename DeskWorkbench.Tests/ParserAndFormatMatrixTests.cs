@@ -86,6 +86,22 @@ public sealed class ParserAndFormatMatrixTests : IClassFixture<TestCorpusFactory
     }
 
     [Fact]
+    public void Pptx_ExtractsSlideImages_And_WordStreamingModelWorksOffUi()
+    {
+        // Background-safe streaming PPT model with embedded raster image extraction
+        var pptModel = DocumentPreviewParser.ParsePowerPointPreviewModel(_corpus.PptxPath);
+        pptModel.TotalSlides.ShouldBe(3);
+        pptModel.ImagesCount.ShouldBeGreaterThan(0);
+        pptModel.Slides[0].Images.Count.ShouldBe(1);
+
+        // Background-safe streaming Word model preserves red-header, embedded image, and merged table
+        var wordModel = DocumentPreviewParser.ParseWordPreviewModel(_corpus.DocxPath);
+        wordModel.Blocks.Count.ShouldBeGreaterThanOrEqualTo(3);
+        wordModel.Blocks.Any(b => b.Paragraph != null && b.Paragraph.Images.Count == 1).ShouldBeTrue();
+        wordModel.Blocks.Any(b => b.Table != null && b.Table.Rows[0][0].ColumnSpan == 2).ShouldBeTrue();
+    }
+
+    [Fact]
     public void Csv_Utf8_HandlesBom_QuotedCommas_AndEscapedQuotes()
     {
         var wb = DocumentPreviewParser.ParseCsvAsExcelWorkbook(_corpus.CsvUtf8Path);

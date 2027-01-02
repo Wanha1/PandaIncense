@@ -4,6 +4,17 @@
 
 ---
 
+## v3.14.0-rc2 *(Pre-release 验收版)* — 100% 原格式优先 · Office COM 预热池提速 6~8× · 92MB 大文件流式防卡死 (2027-01-02)
+> 面向“既要 100% 原格式、又要足够快”的商业级打磨版（仍标记 `Pre-release`，不影响 `v3.13.0` 正式版用户自动更新）。通过 **41/41** 项全功能测试（含真实桌面 92 MB Word / 45 MB 加密 PPT / 38 MB PDF / 12 MB 图文 PPT / 3.7 MB Excel 双轨压测）。
+
+- **100% 原格式优先 + `ShellPreviewAnchorPool` 后台 STA 预热池**：默认 `PreferFastOfficePreview = false`（`ConfigSchemaVersion = 3142`）；专用后台 STA 线程维护未打开任何文件的轻量 COM Anchor（0 文件锁、90 秒闲置自动释放、退出干净清理），将 Excel 暖开提速至 **`228 ms`（8.2×）**、PPT 提速至 **`212 ms`（6.0×）**、9.2 MB Word **`264 ms`**；全部 Office 扩展名直走 `IInitializeWithFile`，减少无效重试；COM 拒收异常文件自动无感切入内置视图。
+- **真实超大文件流式零安装兜底升级**：
+  - Excel 改用流式 `XmlReader`（读满 120 行即停，3.7 MB 报表解析仅 **`106 ms`**）；
+  - Word 改为后台线程流式 `ParseWordPreviewModel`（92.2 MB `.docx` 解析仅 **`346 ms`**，0 UI 冻结）；
+  - PowerPoint 升级为**图文混排内置引擎**（提取封面 + 前 30 页 + 最多 18 张高清配图，12.3 MB 培训 PPT 仅 **`167 ms`**）；
+  - 修复 `XNode.ReadFrom(reader)` 推进游标导致的偶数行/段落跳过隐患。
+- **全 8 窗与核心服务商业级验收**：新增 `FullFeatureWindowAcceptanceTests`，覆盖 `AboutWindow` / `OnboardingWindow` / `RulesManagerWindow` / `LeftAppsWindow` 深浅主题真实布局与核心服务健康检查，以及桌面真实大文件双轨实测；40 轮压测稳守 **`GDI=0 / USER=0 / Threads=0 / Private=+8.9 MB`**。
+
 ## v3.14.0-rc1 *(Pre-release 验收版)* — 零安装真秒开回归 · 商业级质量门禁 · 内存与搜索极致提速 (2027-01-02)
 > 商业化发布流程的首个候选验收版（标记 `Pre-release`，不会打扰现有 `v3.13.0` 正式版用户自动更新）。通过实机/沙盒验收后转正发布 `v3.14.0` 养老封板版。
 

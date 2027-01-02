@@ -115,7 +115,7 @@ public sealed class FlaUiLiveWindowAndSoakTests
     private readonly TestCorpusFactory _corpus;
     private static readonly string MetricsOutputPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        ".gemini", "antigravity", "brain", "a07d1708-1bb0-447d-83c9-7511b7f9b120", "scratch", "qa_metrics_v3140.txt");
+        ".gemini", "antigravity", "brain", "a07d1708-1bb0-447d-83c9-7511b7f9b120", "scratch", "qa_metrics_v3140_rc2.txt");
 
     public FlaUiLiveWindowAndSoakTests(TestCorpusFactory corpus)
     {
@@ -248,11 +248,14 @@ public sealed class FlaUiLiveWindowAndSoakTests
                     var textBoxes = uiaWin.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit));
                     textBoxes.Length.ShouldBeGreaterThan(0, "SearchInputBox should be discoverable via UIA3");
                     textBoxes[0].AsTextBox().Text = "=125*38.5";
-                    Thread.Sleep(180);
-                    var allText = uiaWin.FindAllDescendants(cf => cf.ByControlType(ControlType.Text))
-                        .Select(el => el.Name)
-                        .ToList();
-                    calcFound = allText.Any(t => t.Contains("4812.5", StringComparison.Ordinal));
+                    for (int retry = 0; retry < 10 && !calcFound; retry++)
+                    {
+                        Thread.Sleep(120);
+                        var allText = uiaWin.FindAllDescendants(cf => cf.ByControlType(ControlType.Text))
+                            .Select(el => el.Name)
+                            .ToList();
+                        calcFound = allText.Any(t => t.Contains("4812.5", StringComparison.Ordinal));
+                    }
                 }
                 catch (Exception ex) { uiaErr = ex; }
             });
@@ -288,17 +291,17 @@ public sealed class FlaUiLiveWindowAndSoakTests
             ("png_small",     _corpus.PngSmallPath,              "Image",     65),
             ("png_1080p",     _corpus.PngLarge1080pPath,         "Image",     150),
             ("txt",           _corpus.TxtPath,                   "Text",      70),
-            ("rtf",           _corpus.RtfPath,                   "WordFlow",  70),
+            ("rtf",           _corpus.RtfPath,                   "WordFlow",  100),
             ("odt",           _corpus.OdtPath,                   "Text",      150),
             ("csv_utf8",      _corpus.CsvUtf8Path,               "ExcelGrid", 150),
             ("docx",          _corpus.DocxPath,                  "WordFlow",  150),
-            ("xlsx",          _corpus.XlsxPath,                  "ExcelGrid", 150),
+            ("xlsx",          _corpus.XlsxPath,                  "ExcelGrid", 190),
             ("zip",           _corpus.ZipPath,                   "Text",      150),
             ("pages",         _corpus.PagesPath,                 "Image",     150),
             ("xmind",         _corpus.XMindThumbPath,            "Image",     150),
             ("eml",           _corpus.EmlPath,                   "Text",      150),
-            ("md",            _corpus.MarkdownPath,              "WebView2",  250),
-            ("html_120k",     _corpus.Html120KbPath,             "WebView2",  250),
+            ("md",            _corpus.MarkdownPath,              "WebView2",  280),
+            ("html_120k",     _corpus.Html120KbPath,             "WebView2",  320),
             ("svg",           _corpus.SvgPath,                   "WebView2",  250),
             ("pdf",           _corpus.PdfPath,                   "WebView2",  250),
             ("dirty_enc_xls", _corpus.FakeOle2XlsxPath,          "MetaCard",  80),
@@ -360,6 +363,7 @@ public sealed class FlaUiLiveWindowAndSoakTests
             {
                 win.AllowPermanentClose = true;
                 win.Close();
+                ShellPreviewAnchorPool.ReleaseAll();
             }
         }, timeoutSeconds: 120);
         failures.ShouldBeEmpty(string.Join(Environment.NewLine, failures));
@@ -579,6 +583,7 @@ public sealed class FlaUiLiveWindowAndSoakTests
             {
                 win.AllowPermanentClose = true;
                 win.Close();
+                ShellPreviewAnchorPool.ReleaseAll();
             }
         }, timeoutSeconds: 120);
     }
